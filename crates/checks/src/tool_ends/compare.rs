@@ -126,9 +126,13 @@ pub fn compare(ends: &ToolEnds) -> Compared {
     };
     let mut seen: Vec<&Described> = Vec::new();
     for tool in &ends.described {
-        let is_known = seen.iter().any(|other| {
-            other.name == tool.name && comparison.serves_both(&other.place, &tool.place)
-        });
+        // One that holds its code is read with that code, whatever else has its name.
+        let is_known = !holds_code(tool)
+            && seen.iter().any(|other| {
+                other.name == tool.name
+                    && !holds_code(other)
+                    && comparison.serves_both(&other.place, &tool.place)
+            });
         if !is_known {
             seen.push(tool);
             comparison.tool(tool);
@@ -218,7 +222,9 @@ impl<'a> Comparison<'a> {
                     .flat_map(|d| &d.runs)
                     .filter(|r| r.name == tool.name)
                     .collect();
-                if runs.is_empty() {
+                if let (true, Some(run)) = (runs.is_empty(), self.registered(tool)) {
+                    self.fields(tool, &[run]);
+                } else if runs.is_empty() {
                     self.nothing_runs(tool);
                 } else if tool.by == RunBy::CodeForProvider {
                     self.found.agree += 1;
@@ -255,6 +261,29 @@ impl<'a> Comparison<'a> {
             }
             RunBy::Itself(None) | RunBy::Elsewhere => {}
         }
+    }
+
+    /// The code of the tool that is registered under this name, when the calls of `tool` go to the
+    /// server that has it.
+    fn registered(&self, tool: &Described) -> Option<&'a Run> {
+        let mut loose = self.ends.loose.iter();
+        let is_passed_on = loose.any(|one| {
+            one.passed_on
+                && one.names.has(&tool.name)
+                && self
+                    .services
+                    .may_serve(&one.unsure.place.file, &tool.place.file)
+        });
+        let mut registered = self
+            .ends
+            .described
+            .iter()
+            .filter(|other| is_passed_on && other.name == tool.name)
+            .filter_map(|other| match &other.by {
+                RunBy::Itself(Some(run)) => Some(run),
+                _ => None,
+            });
+        registered.next().filter(|_| registered.next().is_none())
     }
 
     /// Where code that `tool` may meet writes `name` ([`super::written`]).
@@ -467,9 +496,8 @@ impl<'a> Comparison<'a> {
             .described
             .iter()
             .filter(|other| other.name == tool.name && self.serves_both(&other.place, &tool.place))
-            // Two tools of one name that each hold their own code have nothing to do with one
-            // another.
-            .filter(|other| std::ptr::eq(*other, tool) || !(holds_code(tool) && holds_code(other)))
+            // One that holds its own code has nothing to do with another of its name.
+            .filter(|other| std::ptr::eq(*other, tool) || !(holds_code(tool) || holds_code(other)))
             // Its provider says what fields it has.
             .filter(|other| std::ptr::eq(*other, tool) || !is_of_provider(other))
             .collect();

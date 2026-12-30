@@ -5,10 +5,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::acts;
 use super::described::{Given, Own, Tables};
 use super::dicts::{code_of, dict, function, made_texts, may_be_function, members};
 use super::flow::{operator, Flow};
 use super::makers::Takes;
+use super::passed_on::is_passed_on;
 use super::reads::{call_of_own, Runner, Start};
 use super::roles::{operands, Role, Roles};
 use super::uses::{self, Known, Use, Uses};
@@ -108,9 +110,11 @@ pub(super) fn read<'s>(
             break;
         }
     }
+    let acts = acts::read(&flow, &mut files);
     picked.picks.extend(unnamed(&flow, given, &picked.picks));
     files.extend(uses::files(program, roles));
-    let table_calls: HashSet<At> = picked.table_calls.iter().copied().collect();
+    let table_calls = picked.table_calls.iter().chain(acts.keys());
+    let table_calls: HashSet<At> = table_calls.copied().collect();
     let places: HashSet<(At, At)> = picked
         .picks
         .iter()
@@ -170,6 +174,7 @@ pub(super) fn read<'s>(
             reason: one.reason.clone(),
         },
         names: Names::clone(&one.names),
+        passed_on: is_passed_on(program, roles, one.at),
     }));
     let described = fields_of(&ends.described);
     let mut asks: HashMap<At, BTreeSet<String>> = HashMap::new();
@@ -183,6 +188,7 @@ pub(super) fn read<'s>(
         damaged,
         described: &described,
         asks: &asks,
+        acts: &acts,
         nodes: RefCell::default(),
     };
     let (dispatches, no_use) = build(&runner, picked.picks);
@@ -267,10 +273,8 @@ fn unnamed(flow: &Flow<'_, '_, '_>, given: &[Given], picks: &[Pick]) -> Vec<Pick
         let mut nodes = tree.subtree(home.node).map(|node| At { node, ..home });
         let place = nodes.find(|at| {
             let role = flow.roles.of(*at);
-            matches!(
-                role,
-                Some(Role::Args(_) | Role::Raw | Role::Checked(..) | Role::Call | Role::Calls)
-            ) && flow.owner(*at) == home
+            let is_whole = matches!(role, Some(Role::Args(_) | Role::Raw | Role::Checked(..)));
+            (is_whole || role.is_some_and(|role| role.is_a_call())) && flow.owner(*at) == home
         })?;
         Some(Pick {
             name: name.to_string(),

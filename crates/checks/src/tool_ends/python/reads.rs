@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::acts::Acts;
 use super::fits::Fits;
 use super::flow::Flow;
 use super::makers::filled_by_the_model;
@@ -17,11 +18,13 @@ use super::registered::held_as;
 use super::roles::{Role, Roles};
 use super::schema::checked_by;
 use super::uses::Use;
+use super::wrappers::only_passes_on;
 use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
 use crate::tool_ends::added::By;
+use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
@@ -68,6 +71,8 @@ pub(super) struct Runner<'f, 'a, 'p, 's> {
     pub(super) described: &'f FieldsOf,
     /// The names each function asks for one by one.
     pub(super) asks: &'f HashMap<At, BTreeSet<String>>,
+    /// The calls that may run several functions of a table.
+    pub(super) acts: &'f Acts,
     /// The places of each function that say something about a tool call.
     pub(super) nodes: RefCell<HashMap<FileId, Rc<Nodes>>>,
 }
@@ -82,7 +87,7 @@ struct Found<'n> {
     uses: BTreeMap<String, Vec<FieldUse>>,
     /// The fields that code for every tool reads. This one may do without them.
     shared: BTreeMap<String, Read>,
-    seen: HashSet<At>,
+    seen: Entered<At>,
     checked: HashSet<At>,
     /// The functions that are given the tool call on the way down.
     below: HashSet<At>,
@@ -117,7 +122,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             reads: BTreeMap::new(),
             uses: BTreeMap::new(),
             shared: BTreeMap::new(),
-            seen: HashSet::new(),
+            seen: Entered::default(),
             checked: HashSet::new(),
             below: HashSet::new(),
             uses_arguments: false,
@@ -156,7 +161,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let lost = self.uses.iter().find(|one| {
             one.hides_fields
                 && !is_explained(one)
-                && found.seen.contains(&one.owner)
+                && found.seen.has(one.owner)
                 && one.names.has(name)
                 && !(is_own && one.spares_own)
         });
@@ -198,7 +203,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// The code that picks the tool, and the code that calls it.
     fn up(&self, owner: At, left: usize, found: &mut Found<'_>) {
-        if found.seen.contains(&owner) {
+        if found.seen.has(owner) {
             return;
         }
         self.down(owner, MAX_FUNCTIONS, found);
@@ -251,7 +256,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// What a function reads, and the functions it gives the tool call to.
     fn down(&self, owner: At, left: usize, found: &mut Found<'_>) {
-        if !found.seen.insert(owner) {
+        if !found.seen.enter(owner) {
             return;
         }
         let program = self.program();
@@ -268,22 +273,66 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 continue;
             }
             let is_for_it = names.listed().is_some();
+            if !self.is_given(tree, *at, found) {
+                continue;
+            }
             self.place(tree, *at, is_for_it, found);
             if !tree.is(at.node, "call") || !self.gives(*at) {
                 continue;
             }
-            if let Some(function) = program.callee(*at) {
+            let functions = program.callee(*at).into_iter();
+            let functions = functions.chain(self.acts.get(at).into_iter().flatten().copied());
+            for function in functions {
                 self.parameters(*at, function, is_for_it, found);
                 found.below.insert(function);
                 let is_whole = self.gives_more_than_a_field(*at);
                 match left.checked_sub(1) {
-                    Some(left) if is_whole => self.enter(function, left, found),
-                    Some(left) => self.down(function, left, found),
+                    Some(left) if is_whole => {
+                        let before = found.seen.only.take();
+                        self.enter(function, left, found);
+                        found.seen.only = before;
+                    }
+                    Some(left) => {
+                        let only = self.only(*at);
+                        let before = std::mem::replace(&mut found.seen.only, only);
+                        self.down(function, left, found);
+                        found.seen.only = before;
+                    }
                     // Deep down only the value of a field, which hides no other field.
-                    None if found.seen.contains(&function) || !is_whole => {}
+                    None if found.seen.has(function) || !is_whole => {}
                     None => self.lose(found, *at, TOO_DEEP),
                 }
             }
+        }
+    }
+
+    /// The fields a call gives one by one.
+    fn only(&self, call: At) -> Only {
+        let arguments = self.program().arguments(call).into_iter();
+        let roles = arguments.map(|a| {
+            self.flow.roles.of(At {
+                node: a.value,
+                ..call
+            })
+        });
+        let keys = roles.filter_map(|role| match role? {
+            Role::Field(key, _) => Some(key),
+            _ => None,
+        });
+        Some(keys.collect())
+    }
+
+    /// Whether the place has to do with this tool. In a function that gets single fields, the name
+    /// of one that only another tool gives has not.
+    fn is_given(&self, tree: &Syntax<'s>, at: At, found: &Found<'_>) -> bool {
+        match self
+            .flow
+            .roles
+            .of(at)
+            .filter(|_| tree.is(at.node, "identifier"))
+        {
+            Some(Role::Field(key, _)) => found.seen.gets(&key),
+            _ => true,
         }
     }
 
@@ -356,7 +405,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     }
                 }
             }
-            Role::Name | Role::Calls | Role::Call => return,
+            Role::Name | Role::Calls | Role::Call | Role::Asked => return,
             _ => {}
         }
         found.uses_arguments |= is_for_it;
@@ -544,7 +593,7 @@ fn is_wrapped(program: &PythonProgram<'_>, function: At) -> bool {
         let text = program.source(*decorator);
         let name = text.split('(').next().unwrap_or_default();
         let name = name.rsplit('.').next().unwrap_or_default();
-        !PLAIN_DECORATORS.contains(&name)
+        !PLAIN_DECORATORS.contains(&name) && !only_passes_on(program, *decorator)
     })
 }
 
@@ -599,7 +648,7 @@ fn called_by(program: &PythonProgram<'_>, call: At) -> Option<String> {
 fn gives_arguments(program: &PythonProgram<'_>, roles: &Roles<'_, '_>, call: At) -> bool {
     let is_whole = |node| {
         let role = roles.of(At { node, ..call });
-        role.is_some_and(|role| role.is_whole() && role != Role::Call)
+        role.is_some_and(|role| role.is_whole() && !role.is_a_call())
     };
     program.arguments(call).iter().any(|a| is_whole(a.value))
 }

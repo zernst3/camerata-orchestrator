@@ -419,6 +419,23 @@ In a copy of the Python app six faults were planted in six tools, beside one cor
 
 On the practice apps nothing opened: 22 of 24 planted faults are certain as before, and 5 of 6 in the large Python app, which does rename fields that a model's API refuses.
 
+**What round 7 reads now.** The two causes the reviewer named as the largest, and what they showed on real apps:
+
+- **Servers of the Model Context Protocol that answer the two messages themselves** (`setRequestHandler(ListToolsRequestSchema, ..)` and `(CallToolRequestSchema, ..)`; in Python the two decorators, or two functions given to `Server(..)`). The list, the code that picks by the name (`switch`, `if`, a table, a class, a function of its own) and schemas made by a helper are read. Two servers in one repository are two. Where the code that runs the tools is not shown, a line of its own says so.
+- **A tool that is registered with its code and described once more** for the model that calls it. Each description is held against the code. That needs a call that hands on name and arguments as they are; one that changes them stays "can't tell".
+- **A function that several tools share** reads for each of them only the fields that its own call hands over. Before, one correct app got a certain report here, in a version that was never pushed.
+- **One tool for several actions** in Python: a field of the arguments picks the function from a table that is shown, and each of them is followed.
+- **The same answer at every run.** Some of what is said depended on the order in which files came out of an unordered set, so one app could get other lines from one run to the next. The order is fixed now.
+
+| Practice apps, round 7 | Result |
+|---|---|
+| 17 unchanged apps | 0 false reports, 29 "can't tell", 1.7 for each app (10 and 7 of them in two apps) |
+| 4 repositories with such servers, unchanged | 162 tools agree, 0 false reports, 3 "can't tell" |
+| 24 faults planted before | 22 certain, 2 open |
+| 9 new faults in copies of these servers | 6 certain, 2 open, 1 passed over |
+
+Passed over: a field that the description lets the model leave out, handed as it is to a package that needs it. Open: a wrong name beside a call that runs for every tool, and one whose right name stands in another text of the server. **Not read yet:** tools in Python whose class hands its name to the class above it (15 in one repository, named in a line as not read).
+
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 
 The first review planted six faults in stored data and none was reported: four were a note among many, two were passed over without a word (`usable-ai-tools-0.md`, causes 6 and 7). So the count became a comparison of cookies, `localStorage` and `sessionStorage`. The switch keeps its name and stays off.
@@ -480,5 +497,5 @@ The third note of round 3 is a renamed field that the code can do without: it lo
 2. **New sentences for the operator, none for clients:** "`cartItems` is read from local storage in ..., and nothing writes it. `cart-items` is written ..., and nothing reads it."; "the code in ... reads `quantity` from it, and nothing writes that"; "compares it with `true`, and only `1` is written"; "Worth knowing: ...".
 3. **Two choices that can be taken back.** A folder whose name starts with a dot (`.agents`) hides no code of the product. An old name that is read in the same function as the new one is never a certain report: reporting it would find one more of the 22 planted faults, and accuse every app that still looks under an old name.
    Also from round 3: "Their other end is only a key with a part that the code does not show: ...".
-4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." Where a step renames every field, a tool is "can't tell" (round 6). What it could still get wrong: a package that renames fields. That was not met in the practice apps.
+4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." Where a step renames every field, a tool is "can't tell" (round 6). What it could still get wrong: a package that renames fields. That was not met in the practice apps. New in round 7: "Not read: the code a server runs its tools with, in ...".
 5. **A renamed field that the code can do without** (`saved.size ?? 12`) loses what the person had stored, without any error. (A) It stays "Worth knowing", as now. (B) It becomes a question for a person when a field of the same value is written and nothing reads it. By the reviewer's count B shows a person two more of 21 faults and one correct app. I kept A, because it accuses nobody and still says it.

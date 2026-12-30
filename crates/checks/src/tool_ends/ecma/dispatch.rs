@@ -7,9 +7,11 @@ use std::rc::Rc;
 
 use super::described::{Given, Own};
 use super::flow::Flow;
+use super::makers;
 use super::makers::code_behind;
 use super::objects::{code_of, constant, function, may_be_function, members, object};
 use super::own;
+use super::passed_on::is_passed_on;
 use super::reads::{calls_of_own, Runner, Start};
 use super::roles::{Role, Roles};
 use super::uses::{self, Known, Use, Uses};
@@ -112,6 +114,7 @@ pub(super) fn read<'s>(
         .iter()
         .filter(|one| handed.contains(&one.tool))
         .filter_map(|one| Some(code_beside(program, one.at)?.file))
+        .chain(roles.handlers().files())
         .collect();
     let mut files = uses::files(program, roles, &own_files);
     let mut picked = Picked::default();
@@ -192,6 +195,7 @@ pub(super) fn read<'s>(
             reason: one.reason.clone(),
         },
         names: Names::clone(&one.names),
+        passed_on: is_passed_on(program, roles, one.at),
     }));
     let described = fields_of(&ends.described);
     let mut asks: HashMap<At, BTreeSet<String>> = HashMap::new();
@@ -274,10 +278,11 @@ fn unnamed(flow: &Flow<'_, '_, '_>, given: &[Given], picks: &[Pick]) -> Vec<Pick
         let mut nodes = tree.subtree(home.node).map(|node| At { node, ..home });
         let place = nodes.find(|at| {
             let role = flow.roles.of(*at);
-            matches!(
+            let is_whole = matches!(
                 role,
-                Some(Role::Args(_) | Role::Raw | Role::Checked(..) | Role::Call | Role::Calls)
-            ) && flow.owner(*at) == home
+                Some(Role::Args(_) | Role::Raw | Role::Checked(..) | Role::Sifted)
+            );
+            (is_whole || role.is_some_and(|role| role.is_a_call())) && flow.owner(*at) == home
         })?;
         Some(Pick {
             name: name.to_string(),
@@ -602,7 +607,11 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
                 None => function(program, at),
                 Some(member) => match program.member_of(program.value(at), member) {
                     Value::Code(code) if is_function(program.kind(code)) => Some(code),
-                    _ => None,
+                    // `tool({ execute })` of a library.
+                    _ => match program.value(at) {
+                        Value::Code(made) => makers::code_under(program, made, member),
+                        _ => None,
+                    },
                 },
             };
             // With no call in sight an object that holds code still shows what is meant.

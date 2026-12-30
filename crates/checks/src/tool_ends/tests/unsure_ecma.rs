@@ -360,7 +360,7 @@ fn a_list_or_a_library_that_is_not_read_is_named() {
     for (source, part) in [
         ("import { generateText } from \"ai\";\nexport const a = (p) => generateText({ prompt: p, tools: { now: make() } });", "a tool that the code does not show"),
         ("import { ToolNode } from \"@langchain/langgraph/prebuilt\";\nnew ToolNode(all);", "`@langchain/langgraph`"),
-        ("import { Server } from \"@modelcontextprotocol/sdk/server/index.js\";\nnew Server({}).setRequestHandler(CallToolRequestSchema, run);", "`@modelcontextprotocol/sdk`"),
+        ("import { Server } from \"@modelcontextprotocol/sdk/server/index.js\";\nnew Server({}).setRequestHandler(CallToolRequestSchema, run);", "the code a server runs its tools with"),
         ("import { GoogleGenAI } from \"@google/genai\";\nnew GoogleGenAI({}).models.generateContent({ config: { tools: [now] } });", "`@google/genai`"),
         ("import { runAgent } from \"brand-new-agents\";\nrunAgent({ tools: [now] });", "`brand-new-agents`"),
         ("import Anthropic from \"@anthropic-ai/sdk\";\nimport list from \"./tools.json\";\nnew Anthropic().messages.create({ tools: list.map(convert) });", "list of tools"),

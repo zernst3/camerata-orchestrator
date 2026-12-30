@@ -284,6 +284,7 @@ impl<'s> Parts<'_, 's> {
         };
         self.callers.of(self.program, function).is_empty()
             && !self.callbacks.contains_key(&function)
+            && !self.answers.contains(&function)
             && handed_to(module, function).is_none()
     }
 }

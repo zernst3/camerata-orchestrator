@@ -70,6 +70,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 if !has_role =>
             {
                 return match what {
+                    // `set(args) - KNOWN` only asks which of them are there.
+                    What::Whole if !held && is_first_of_a_difference(tree, call.node) => {
+                        Err(Understood)
+                    }
                     What::Whole if !held => Err(Loose(KEYS_READ.to_string())),
                     What::Calls => Err(Understood),
                     _ => Ok((call.node, what)),
@@ -330,6 +334,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
             Loose(what.goes_to(name))
         }
     }
+}
+
+/// `value - other`.
+fn is_first_of_a_difference(tree: &Syntax<'_>, value: NodeId) -> bool {
+    let up = tree.parent(value);
+    let operator = tree.child(up, "operator").map(|o| tree.text(o));
+    tree.is(up, "binary_operator") && tree.field(value) == "left" && operator == Some("-")
 }
 
 /// The call that `value` is an argument of.

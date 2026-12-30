@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::described::Tables;
 use super::dicts::{dict, members};
 use super::makers;
+use super::protocol::Handlers;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{PythonProgram, Star, Value};
@@ -21,7 +22,12 @@ const MAX_INNER: usize = 6;
 /// 2026-12-24.
 const TOOL_ARGUMENTS: &[&str] = &["tools", "toolConfig"];
 
-pub(super) fn read(program: &PythonProgram<'_>, tables: &Tables, ends: &mut ToolEnds) {
+pub(super) fn read(
+    program: &PythonProgram<'_>,
+    tables: &Tables,
+    handlers: &Handlers,
+    ends: &mut ToolEnds,
+) {
     let mut named = BTreeSet::new();
     let mut unread = Vec::new();
     for (file, _) in program.files() {
@@ -42,6 +48,16 @@ pub(super) fn read(program: &PythonProgram<'_>, tables: &Tables, ends: &mut Tool
     for call in program.all("call") {
         given(program, call, &mut named, &mut unread, ends);
     }
+    // A server of the protocol answers with its list of tools, or runs them, in code that is not
+    // shown.
+    let servers = handlers.servers.iter();
+    ends.asks
+        .extend(servers.map(|file| program.path(*file).to_string()));
+    let hidden = handlers.hidden.iter();
+    unread.extend(hidden.map(|at| (*at, tools_of("mcp"))));
+    let lists = handlers.answers(program).into_iter();
+    let lists = lists.filter(|list| !is_shown(program, *list, MAX_INNER, ends));
+    unread.extend(lists.map(|at| (at, TOOLS_NOT_SHOWN.to_string())));
     // `tools=registry.definitions()`, beside the function that takes in each of them.
     let is_table = |at: At| match program.value(at) {
         Value::Code(made) => program

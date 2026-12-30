@@ -6,11 +6,12 @@ use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
 use super::own::{self, OwnTool};
 use super::parts;
+use super::protocol::Handlers;
 use super::schema::{fields, is_schema, method};
 use super::sets::Sets;
 use crate::client_server::syntax::module::{is_class, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::form::{
     Answer, Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList,
@@ -50,6 +51,8 @@ struct Reader<'p, 's> {
     sets: &'p Sets<'p, 's>,
     ends: ToolEnds,
     own: Vec<Own<'s>>,
+    /// The files a server of the protocol takes its tools from.
+    of_servers: HashSet<FileId>,
     /// The tool written at each place, so one in two lists is one tool.
     known: HashMap<At, usize>,
     /// What is given to a model where.
@@ -71,10 +74,15 @@ pub(super) struct Given {
 type Read<'s> = (ToolEnds, Vec<Own<'s>>, Vec<(usize, At)>, Vec<Given>);
 
 /// The tools and the lists. What the code beside a description reads is filled in later.
-pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> Read<'s> {
+pub(super) fn read<'s>(
+    program: &Program<'s>,
+    sets: &Sets<'_, 's>,
+    handlers: &Handlers,
+) -> Read<'s> {
     let mut reader = Reader {
         program,
         sets,
+        of_servers: handlers.reach(program),
         ends: ToolEnds::default(),
         own: Vec::new(),
         known: HashMap::new(),
@@ -124,7 +132,7 @@ pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> Read<'s> {
     }
     let mut written = reader.known.clone();
     written.retain(|at, _| !reader.made.contains(at));
-    let copies = parts::read(program, &written, &mut reader.ends.described);
+    let copies = parts::read(program, handlers, &written, &mut reader.ends.described);
     // `{ name: tool.name, .. }` of a tool that is described is no other one.
     let copies: Vec<Place> = copies.iter().map(|at| Place::of(program, *at)).collect();
     let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);
@@ -292,7 +300,11 @@ impl<'s> Reader<'_, 's> {
                 self.tool(code, &outer, None, &[], is_tool)
             }
             None | Some(Some("custom")) => {
-                self.tool(code, &outer, None, &["input_schema", "parameters"], false)
+                // The protocol's own form of a description has the last one.
+                let schemas = ["input_schema", "parameters", "inputSchema"];
+                let is_of_server = self.of_servers.contains(&code.file);
+                let schemas = &schemas[..if is_of_server { 3 } else { 2 }];
+                self.tool(code, &outer, None, schemas, false)
             }
             Some(Some("namespace")) => {
                 let mut tools = Vec::new();

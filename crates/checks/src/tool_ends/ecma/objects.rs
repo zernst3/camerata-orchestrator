@@ -143,7 +143,7 @@ pub(super) fn says_nothing(program: &Program<'_>, at: At) -> bool {
     match program.value(at) {
         Value::Code(code) => matches!(
             program.kind(code),
-            "string" | "object" | "null" | "array" | "number" | "false" | "true"
+            "string" | "object" | "null" | "undefined" | "array" | "number" | "false" | "true"
         ),
         Value::Global(path) => path == ["undefined"],
         Value::Absent => true,

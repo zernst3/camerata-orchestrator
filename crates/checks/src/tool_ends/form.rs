@@ -238,6 +238,8 @@ pub struct Loose {
     pub unsure: Unsure,
     /// The names that can get there.
     pub names: Names,
+    /// It goes on, name and arguments as the model gave them, to a server that runs tools.
+    pub passed_on: bool,
 }
 
 /// What code does with the arguments of one tool.

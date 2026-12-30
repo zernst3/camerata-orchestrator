@@ -6,6 +6,7 @@ use super::about;
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
 use super::makers::{self, filled_by_the_model, Takes};
 use super::parts;
+use super::protocol::Handlers;
 use super::reads;
 use super::registered::{self, Registered};
 use super::roles::Roles;
@@ -58,6 +59,8 @@ struct Reader<'p, 's> {
     run_by: HashSet<String>,
     /// The functions of the repository that take in tools, each with the calls that are read.
     registered: HashMap<At, Vec<TakenIn>>,
+    /// The files a server of the protocol takes its tools from.
+    of_servers: HashSet<FileId>,
 }
 
 /// The tables that functions of the repository put tools into, one by one.
@@ -76,7 +79,11 @@ type Read = (ToolEnds, Vec<Own>, Vec<Given>, Tables);
 
 /// The tools and the lists, and what is given to a model where. What the code beside a
 /// description reads is filled in later.
-pub(super) fn read(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> Read {
+pub(super) fn read(
+    program: &PythonProgram<'_>,
+    roles: &Roles<'_, '_>,
+    handlers: &Handlers,
+) -> Read {
     let mut reader = Reader {
         program,
         ends: ToolEnds::default(),
@@ -84,6 +91,7 @@ pub(super) fn read(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> Read {
         known: HashMap::new(),
         run_by: reads::run_by(program, roles),
         registered: HashMap::new(),
+        of_servers: handlers.reach(program),
     };
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
@@ -101,7 +109,7 @@ pub(super) fn read(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> Read {
             }
         }
     }
-    let copies = parts::read(program, &reader.known, &mut reader.ends.described);
+    let copies = parts::read(program, handlers, &reader.known, &mut reader.ends.described);
     // `{ name: tool.name, .. }` of a tool that is described is no other one.
     let copies: Vec<Place> = copies.iter().map(|at| program.place(*at)).collect();
     let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);
@@ -248,7 +256,11 @@ impl Reader<'_, '_> {
                 self.tool(code, &outer, None, &[], is_tool)
             }
             None | Some(Some("custom")) => {
-                self.tool(code, &outer, None, &["input_schema", "parameters"], false)
+                // The protocol's own form of a description has the last one.
+                let schemas = ["input_schema", "parameters", "inputSchema"];
+                let is_of_server = self.of_servers.contains(&code.file);
+                let schemas = &schemas[..if is_of_server { 3 } else { 2 }];
+                self.tool(code, &outer, None, schemas, false)
             }
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => None,

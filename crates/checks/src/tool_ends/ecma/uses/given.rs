@@ -1,6 +1,7 @@
 //! What becomes of a tool call, its name or its arguments as the argument of a call.
 
 use super::super::dispatch::called;
+use super::super::libraries::{callee_of, library_of, MAX_INNER};
 use super::super::needs::is_log;
 use super::super::roles::parameter_name;
 use super::quiet::is_thrown;
@@ -63,7 +64,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     return Ok((call, What::OfName));
                 }
                 Err(match self.argument(module, argument, what, held) {
-                    Loose(_) if matches!(what, What::OfName | What::Said) && !held => {
+                    Loose(_) | Fate::Outside(_)
+                        if matches!(what, What::OfName | What::Said) && !held =>
+                    {
                         self.text_into(module, argument, what, left)
                     }
                     fate => fate,
@@ -125,7 +128,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         held: bool,
     ) -> Fate {
         let fate = self.argument_of(module, argument, what, held);
-        let Loose(reason) = fate else {
+        let (Loose(reason) | Fate::Outside(reason)) = fate else {
             return fate;
         };
         let tree = &module.tree;
@@ -134,7 +137,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let names = self.flow.names(argument);
         let for_any = names.listed().is_none() && !names.is_rest();
         let (Some(callee), true) = (callee, for_any && what != What::Calls) else {
-            return Loose(reason);
+            return self.goes_out(
+                At {
+                    node: call,
+                    ..argument
+                },
+                reason,
+            );
         };
         let mut up = tree.parent(call);
         while matches!(tree.kind(up), "await_expression" | "unary_expression") {
@@ -151,7 +160,26 @@ impl<'s> Uses<'_, '_, '_, 's> {
             (Does::Keeps, true) => Understood,
             (Does::Keeps, false) => Fate::Told(reason),
             (Does::NotSaid, true) if !may_change => Fate::Told(reason),
-            _ => Loose(reason),
+            _ => self.goes_out(
+                At {
+                    node: call,
+                    ..argument
+                },
+                reason,
+            ),
+        }
+    }
+
+    /// It goes to code that is not read: a package, or code of the repository that is not found.
+    fn goes_out(&self, call: At, reason: String) -> Fate {
+        let is_outside = callee_of(self.program(), call).is_some_and(|at| {
+            matches!(self.program().value(at), Value::Global(_))
+                || library_of(self.program(), at, MAX_INNER).is_some()
+        });
+        if is_outside {
+            Fate::Outside(reason)
+        } else {
+            Loose(reason)
         }
     }
 

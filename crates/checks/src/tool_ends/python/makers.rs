@@ -179,10 +179,10 @@ pub(super) fn reads(path: &str) -> bool {
 
 const READ: &[&str] = &[
     "agents",
-    "mcp.server.MCPServer",
-    "mcp.server.mcpserver",
-    "mcp.server.fastmcp",
-    "mcp.server.FastMCP",
+    "mcp.server",
+    "mcp.shared",
+    "mcp.types",
+    "mcp_types",
     "fastmcp.FastMCP",
     "fastmcp.Context",
     "fastmcp.server",

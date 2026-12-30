@@ -52,6 +52,8 @@ pub(super) struct Use {
 enum Fate {
     Understood,
     Loose(String),
+    /// It goes to a package, or to what the language brings.
+    Outside(String),
     /// It goes to the code a tool holds beside its description.
     OwnCode(String),
     /// A callback is told of it and gives nothing back. It may run a tool that nothing else runs.
@@ -149,7 +151,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             let Some(role) = self.flow.roles.of(at) else {
                 continue;
             };
-            let is_call = matches!(role, Role::Calls | Role::Call | Role::Name | Role::Raw);
+            let is_call = role.is_a_call() || matches!(role, Role::Name | Role::Raw);
             let what = match role {
                 Role::Calls => What::Calls,
                 Role::Name => What::Name,
@@ -160,8 +162,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
             let (reason, spares_own) = match self.fate(module, at, what, false, MAX_STEPS) {
                 Understood => continue,
                 // Code for one tool may do what it likes with a field of it.
-                Loose(_) if what == What::Field => (EVERY_OTHER.to_string(), false),
-                Loose(reason) => {
+                Loose(_) | Fate::Outside(_) if what == What::Field => {
+                    (EVERY_OTHER.to_string(), false)
+                }
+                // Only the fields a schema of the code names are left, and those are compared.
+                Fate::Outside(_) if role.is_sifted() => continue,
+                Loose(reason) | Fate::Outside(reason) => {
                     let looks_up = reason == COMPARED || reason == LOOKED_UP;
                     (reason, looks_up)
                 }

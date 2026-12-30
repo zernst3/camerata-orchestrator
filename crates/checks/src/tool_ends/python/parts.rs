@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use super::dicts::{bare, dict, first_argument, is_dict, members, outside};
+use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{is_function, Bound, Name, PythonProgram, Value};
@@ -29,6 +30,8 @@ const SAME: &[&str] = &[
 
 struct Parts<'p, 's> {
     program: &'p PythonProgram<'s>,
+    /// Functions that a server answers with.
+    answers: &'p HashSet<At>,
     /// The descriptions, and the dicts they are made of.
     written: HashMap<At, Part>,
     known: RefCell<HashMap<At, Option<Part>>>,
@@ -51,6 +54,7 @@ struct Parts<'p, 's> {
 /// `written` says where each of them stands. Gives back the dicts that are made of one.
 pub(super) fn read(
     program: &PythonProgram<'_>,
+    handlers: &Handlers,
     written: &HashMap<At, Option<usize>>,
     described: &mut [Described],
 ) -> Vec<At> {
@@ -60,6 +64,7 @@ pub(super) fn read(
     let mut copies = Vec::new();
     let mut parts = Parts {
         program,
+        answers: &handlers.lists,
         written: HashMap::new(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
@@ -70,6 +75,9 @@ pub(super) fn read(
         named: Named::default(),
         depth: Cell::new(0),
     };
+    // Always in one order: what is found first can decide what is said.
+    let mut written: Vec<_> = written.iter().collect();
+    written.sort_unstable();
     for (at, tool) in written {
         if let Some(tool) = tool {
             parts.add(*at, Part::one(Level::Tool, *tool));
@@ -101,17 +109,6 @@ pub(super) fn read(
                     continue;
                 }
                 let place = program.place(at);
-                if std::env::var("TMPDEBUG").is_ok() {
-                    eprintln!(
-                        "OPENS {}:{} {:?} {:?} n={} {}",
-                        place.file,
-                        place.line,
-                        opens,
-                        part.level,
-                        part.tools.len(),
-                        reason
-                    );
-                }
                 open(described, &part, opens, &Unsure { place, reason });
             }
         }

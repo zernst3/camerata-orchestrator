@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use self::carriers::Carrier;
 use super::dicts::{bare, dict, first_argument, members, outside};
+use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
@@ -32,6 +33,8 @@ pub(super) enum Role {
     Calls,
     /// One tool call, or its `function` part.
     Call,
+    /// The `params` of a message that asks a server for a tool, with the arguments as an object.
+    Asked,
     Name,
     /// The arguments as the text the model wrote.
     Raw,
@@ -45,7 +48,7 @@ pub(super) enum Role {
 }
 
 impl Role {
-    fn args() -> Self {
+    pub(super) fn args() -> Self {
         Role::Args(Added::default())
     }
 
@@ -53,8 +56,13 @@ impl Role {
     pub(super) fn is_whole(&self) -> bool {
         matches!(
             self,
-            Role::Call | Role::Raw | Role::Args(_) | Role::Checked(..)
+            Role::Call | Role::Asked | Role::Raw | Role::Args(_) | Role::Checked(..)
         )
+    }
+
+    /// A tool call, by itself or among others.
+    pub(super) fn is_a_call(&self) -> bool {
+        matches!(self, Role::Calls | Role::Call | Role::Asked)
     }
 }
 
@@ -78,15 +86,23 @@ struct Write {
 }
 
 impl<'p, 's> Roles<'p, 's> {
-    pub(super) fn new(program: &'p PythonProgram<'s>) -> Self {
+    pub(super) fn new(program: &'p PythonProgram<'s>, handlers: &Handlers) -> Self {
+        let calls = handlers.calls.iter().cloned();
+        let handed = calls.map(|(code, index, role)| ((code, index), role));
         Roles {
             program,
             known: RefCell::default(),
-            handed: RefCell::default(),
+            handed: RefCell::new(handed.collect()),
             writes: RefCell::default(),
             carriers: RefCell::default(),
             depth: Cell::new(0),
         }
+    }
+
+    /// The files with functions that something hands a part of a tool call, always in one order:
+    /// what a place is said to be can depend on which one is looked at first.
+    pub(super) fn files_handed(&self) -> BTreeSet<FileId> {
+        self.handed.borrow().keys().map(|(to, _)| to.file).collect()
     }
 
     /// Whether the code at `function` runs a tool that something hands it.
@@ -545,7 +561,8 @@ impl<'p, 's> Roles<'p, 's> {
             tree.is(*node, "augmented_assignment") || tree.is(up, "augmented_assignment")
         };
         renewed.retain(|node, _| !is_kept(node));
-        let renewed: Vec<_> = renewed.into_iter().collect();
+        let mut renewed: Vec<_> = renewed.into_iter().collect();
+        renewed.sort_unstable_by_key(|(node, _)| *node);
         added.settle(&reached, &renewed, &writes);
         Some(Role::Args(added))
     }
@@ -825,6 +842,8 @@ fn part(role: &Role, key: &str) -> Option<Role> {
             Part::Object => Role::args(),
             Part::Text => Role::Raw,
         }),
+        (Role::Asked, "name") => Some(Role::Name),
+        (Role::Asked, "arguments") => Some(Role::args()),
         (Role::Args(added), key) => {
             let by = added.by(key)?;
             Some(Role::Field(key.to_string(), by))

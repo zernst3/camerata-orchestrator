@@ -3,9 +3,10 @@
 mod used;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::objects::{members, object};
+use super::protocol::Handlers;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -49,6 +50,8 @@ const GIVES_LIST: &[&str] = &["filter", "slice", "concat", "values"];
 
 struct Parts<'p, 's> {
     program: &'p Program<'s>,
+    /// Functions that a server answers with.
+    answers: &'p HashSet<At>,
     /// The descriptions, and the objects they are made of.
     written: HashMap<At, Part>,
     known: RefCell<HashMap<At, Option<Part>>>,
@@ -64,6 +67,7 @@ struct Parts<'p, 's> {
 /// `written` says where each of them stands. Gives back the objects that are made of one.
 pub(super) fn read(
     program: &Program<'_>,
+    handlers: &Handlers,
     written: &HashMap<At, usize>,
     described: &mut [Described],
 ) -> Vec<At> {
@@ -73,6 +77,7 @@ pub(super) fn read(
     let mut copies = Vec::new();
     let mut parts = Parts {
         program,
+        answers: &handlers.answers,
         written: HashMap::new(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
@@ -80,6 +85,9 @@ pub(super) fn read(
         named: Named::default(),
         depth: Cell::new(0),
     };
+    // Always in one order: what is found first can decide what is said.
+    let mut written: Vec<_> = written.iter().collect();
+    written.sort_unstable();
     for (at, tool) in written {
         parts.add(*at, Part::one(Level::Tool, *tool));
     }

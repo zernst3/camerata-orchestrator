@@ -80,6 +80,9 @@ pub(super) fn is_dict(program: &PythonProgram<'_>, at: At) -> bool {
             name == "builtins.dict"
                 || name.starts_with("openai.types.")
                 || name.starts_with("anthropic.types.")
+                || name.starts_with("mcp.types.")
+                || name.starts_with("mcp_types.")
+                || name == "mcp.Tool"
         }),
         _ => false,
     }

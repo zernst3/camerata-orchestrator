@@ -8,12 +8,17 @@ use crate::tool_ends::words::gives_by_name;
 
 use super::about;
 use super::makers::{self, Schema};
-use super::objects::{constant, members, object, pattern_of_rest};
+use super::objects::{constant, members, object, pattern_of_rest, Members};
 use super::shapes;
 use crate::tool_ends::parts::SCHEMAS;
 
 /// Calls followed along one zod chain, and schemas inside one another.
 pub(super) const MAX_CHAIN: usize = 16;
+
+/// Methods of a zod object that leave its fields as they are.
+const KEEPS_FIELDS: &[&str] = &[
+    "strict", "strip", "describe", "readonly", "brand", "meta", "register", "openapi",
+];
 
 /// Keys of a JSON schema that say nothing about which fields there are.
 const PLAIN_KEYS: &[&str] = &[
@@ -85,11 +90,52 @@ fn fields_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFiel
             }
             // `schemaFor(model)`: one of those it gives back.
             let returns = program.returns(program.callee(code)?);
-            one_of(returns.into_iter().map(|at| fields_in(program, at, left)))
+            one_of(returns.into_iter().map(|at| {
+                let made = made_of(program, code, at);
+                made.map_or_else(
+                    || fields_in(program, at, left),
+                    |from| fields_in(program, from, left),
+                )
+            }))
         }
         "class_declaration" | "class" => shapes::fields(program, code, left),
         _ => None,
     }
+}
+
+/// The shape or the schema that `call` gives to a function which only wraps it up:
+/// `z.object(shape).meta({ .. })`. `returned` is what the function gives back.
+fn made_of(program: &Program<'_>, call: At, returned: At) -> Option<At> {
+    let mut at = returned;
+    for _ in 0..MAX_CHAIN {
+        if let Value::Param(file, param) = program.value(at) {
+            let is_its_own = program.callee(call)
+                == Some(At {
+                    file,
+                    node: param.function,
+                });
+            let arguments = program.module(call.file)?.arguments(call.node);
+            let given = arguments.get(param.index).filter(|_| is_its_own)?;
+            let is_plain = param.path.is_empty() && param.default.is_none();
+            return is_plain.then_some(At {
+                node: *given,
+                ..call
+            });
+        }
+        let Value::Code(link) = program.value(at) else {
+            return None;
+        };
+        let (on, name) = method(program, link)?;
+        at = match name {
+            "object" | "strictObject" if is_zod_value(program, on) => {
+                let node = *program.module(link.file)?.arguments(link.node).first()?;
+                At { node, ..link }
+            }
+            name if KEEPS_FIELDS.contains(&name) => on,
+            _ => return None,
+        };
+    }
+    None
 }
 
 /// The fields of `search.inputSchema`, where `search` is a tool that a library made, or that a
@@ -249,7 +295,11 @@ pub(super) fn is_schema(program: &Program<'_>, at: At) -> bool {
 fn json(program: &Program<'_>, schema: At) -> DescribedFields {
     let parts = members(program, schema);
     let mut fields = DescribedFields {
-        whole: parts.whole && parts.list.iter().all(|(key, _)| PLAIN_KEYS.contains(key)),
+        whole: parts.whole
+            && parts.list.iter().all(|(key, at)| {
+                let is_choice = matches!(*key, "anyOf" | "oneOf" | "allOf");
+                PLAIN_KEYS.contains(key) || (is_choice && only_needs(program, *at, &parts))
+            }),
         ..DescribedFields::none()
     };
     let needed = match parts.get("required") {
@@ -274,6 +324,11 @@ fn json(program: &Program<'_>, schema: At) -> DescribedFields {
             None => fields.whole = false,
         }
     }
+    // One of several must be there, so none of them is surely missing.
+    if parts.list.iter().any(|(key, _)| key.ends_with("Of")) {
+        let about = fields.about.values_mut();
+        about.for_each(|about| about.may_miss = false);
+    }
     if let Some(more) = parts.get("additionalProperties") {
         fields.whole &= program.text(more) == "false";
     }
@@ -283,6 +338,31 @@ fn json(program: &Program<'_>, schema: At) -> DescribedFields {
         }
     }
     fields
+}
+
+/// Whether every part of `anyOf: [{ required: ["id"] }, ..]` only says which of the fields in
+/// `schema` must be there.
+fn only_needs(program: &Program<'_>, at: At, schema: &Members<'_>) -> bool {
+    let properties = schema.get("properties").and_then(|at| object(program, at));
+    let Some(named) = properties.map(|at| members(program, at)) else {
+        return false;
+    };
+    let Value::Code(list) = program.value(at) else {
+        return false;
+    };
+    let Some(module) = program.module(list.file) else {
+        return false;
+    };
+    module.tree.is(list.node, "array")
+        && module.tree.children(list.node).all(|node| {
+            let part = object(program, At { node, ..list }).map(|part| members(program, part));
+            part.is_some_and(|part| {
+                let is_known = |names: Vec<String>| names.iter().all(|n| named.get(n).is_some());
+                let mut keys = part.list.iter();
+                part.whole
+                    && keys.all(|(key, at)| *key == "required" && is_known(texts(program, *at)))
+            })
+        })
 }
 
 /// The texts of a list the code writes out. One that is not shown is left out: the field is then
@@ -317,6 +397,7 @@ fn converted(program: &Program<'_>, call: At) -> Option<At> {
     let converts = match outside.path.last() {
         Some(&"toJSONSchema") => is_zod(outside.specifier),
         Some(&"zodToJsonSchema" | &"default") => outside.specifier == "zod-to-json-schema",
+        Some(&"fromJsonSchema") => outside.specifier.starts_with("@modelcontextprotocol/"),
         Some(&"jsonSchema" | &"zodSchema" | &"asSchema") => gives_by_name(outside.specifier),
         _ => false,
     };
@@ -416,8 +497,7 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
             let about = fields.about.values_mut();
             about.for_each(|about| about.may_miss = false);
         }
-        "strict" | "strip" | "describe" | "readonly" | "brand" | "meta" | "register"
-        | "openapi" => {}
+        name if KEEPS_FIELDS.contains(&name) => {}
         "passthrough" | "loose" | "catchall" => fields.whole = false,
         // The chain does something else to the object (`or`), so its fields say nothing.
         _ => return Some(DescribedFields::not_shown()),

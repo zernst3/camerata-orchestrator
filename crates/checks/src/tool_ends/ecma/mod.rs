@@ -26,6 +26,7 @@
 //! - [`about`] and [`fits`]: what is said about the value of a field, and what the code does with
 //!   it.
 //! - [`asked`]: names the code asks for that no tool has, and who answers a tool without code.
+//! - [`protocol`]: a server of the Model Context Protocol that answers its messages itself.
 //! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
@@ -42,6 +43,8 @@ mod needs;
 mod objects;
 mod own;
 mod parts;
+mod passed_on;
+mod protocol;
 mod reads;
 mod roles;
 mod schema;
@@ -82,7 +85,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
     let sets = Sets::new(&program);
-    let (mut ends, own, pages, given) = described::read(&program, &sets);
+    let (mut ends, own, pages, given) = described::read(&program, &sets, roles.handlers());
     // What takes nothing away from the code is no gap.
     let gaps = unread.into_iter().filter(|(path, _)| {
         let module = program.file_at(path).and_then(|file| program.module(file));
@@ -94,7 +97,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
         .filter_map(|(p, _)| program.file_at(p))
         .collect();
     dispatch::read(&program, &roles, (&own, &given), &damaged, &mut ends);
-    libraries::read(&program, &sets, &mut ends);
+    libraries::read(&program, &sets, roles.handlers(), &mut ends);
     asked::read(&program, &sets, &pages, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {

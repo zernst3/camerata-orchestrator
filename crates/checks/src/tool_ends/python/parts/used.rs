@@ -385,6 +385,7 @@ impl<'s> Parts<'_, 's> {
             self.methods.contains_key(name) && self.called.contains(name)
         });
         !is_property
+            && !self.answers.contains(&function)
             && !self.is_route(function)
             && !is_called
             && self.program.callers(function).is_empty()

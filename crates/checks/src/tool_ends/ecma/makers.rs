@@ -10,7 +10,7 @@
 //! `@langchain/core` 1.5.7 (`dist/tools/index.d.ts`) and `@mastra/core` 1.91.0
 //! (`dist/tools/tool.d.ts`, `dist/tools/types.d.ts`).
 
-use super::objects::{members, object};
+use super::objects::{function, members, object};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
@@ -98,6 +98,14 @@ const MAKERS: &[(&str, &str, Takes)] = &[
 ];
 
 const MCP: &str = "@modelcontextprotocol/";
+
+/// The function that the tool made by `call` holds under `key`.
+pub(super) fn code_under(program: &Program<'_>, call: At, key: &str) -> Option<At> {
+    match made(program, call)?.code {
+        Code::At(own, at) if own == key => function(program, at),
+        _ => None,
+    }
+}
 
 /// The tool that the call at `call` makes.
 pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {

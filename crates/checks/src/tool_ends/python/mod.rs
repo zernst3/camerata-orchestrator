@@ -23,6 +23,7 @@
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
 mod about;
+mod acts;
 mod described;
 mod dicts;
 mod dispatch;
@@ -33,14 +34,18 @@ mod makers;
 mod missing;
 mod needs;
 mod parts;
+mod passed_on;
+mod protocol;
 mod reads;
 mod registered;
 mod roles;
 mod schema;
 mod uses;
+mod wrappers;
 
 use std::collections::HashSet;
 
+use self::protocol::Handlers;
 use self::roles::Roles;
 use super::form::{NotRead, ToolEnds};
 use crate::client_server::Place;
@@ -54,8 +59,9 @@ pub(super) fn reads(path: &str) -> bool {
 
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = PythonProgram::read(files, |path| !skipped(path));
-    let roles = Roles::new(&program);
-    let (mut ends, own, given, tables) = described::read(&program, &roles);
+    let handlers = Handlers::new(&program);
+    let roles = Roles::new(&program, &handlers);
+    let (mut ends, own, given, tables) = described::read(&program, &roles, &handlers);
     let damaged: HashSet<_> = program
         .files()
         .map(|(file, _)| file)
@@ -68,7 +74,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
         &damaged,
         &mut ends,
     );
-    libraries::read(&program, &tables, &mut ends);
+    libraries::read(&program, &tables, &handlers, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {
             place: Place::top(&file),

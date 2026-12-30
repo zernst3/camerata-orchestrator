@@ -200,12 +200,7 @@ pub(super) fn package(path: &str, from: usize) -> &str {
 /// packages do much else, and what a server registers by its name is read.
 pub(super) fn may_hold_tools(library: &str, text: &str) -> bool {
     if library.starts_with("@modelcontextprotocol") {
-        let ways = [
-            "setRequestHandler",
-            "callTool",
-            "listTools",
-            "registerAppTool",
-        ];
+        let ways = [".callTool", ".listTools", "registerAppTool"];
         return ways.iter().any(|way| text.contains(way));
     }
     text.contains("tool") || text.contains("Tool")

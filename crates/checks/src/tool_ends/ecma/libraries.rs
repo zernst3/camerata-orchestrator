@@ -6,20 +6,53 @@ use std::collections::BTreeSet;
 use super::makers;
 use super::needs::is_log;
 use super::objects::{constant, members, object};
+use super::protocol::Handlers;
 use super::sets::Sets;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::Place;
-use crate::tool_ends::form::{NotRead, ToolEnds};
-use crate::tool_ends::reasons::{tools_of, TOOLS_NOT_SHOWN, TOOL_NOT_SHOWN};
+use crate::tool_ends::form::{Loose, NotRead, ToolEnds, Unsure};
+use crate::tool_ends::names::Names;
+use crate::tool_ends::reasons::{
+    tools_of, CODE_NOT_SHOWN, RUNS_NOT_SHOWN, TOOLS_NOT_SHOWN, TOOL_NOT_SHOWN,
+};
 use crate::tool_ends::words::{gives_by_name, is_sdk, may_hold_tools, not_read, package};
 
 /// Calls inside one another that are looked through for the list they work on.
 pub(super) const MAX_INNER: usize = 6;
 
-pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEnds) {
+pub(super) fn read(
+    program: &Program<'_>,
+    sets: &Sets<'_, '_>,
+    handlers: &Handlers,
+    ends: &mut ToolEnds,
+) {
     let mut named = BTreeSet::new();
     let mut unread = Vec::new();
+    // A server answers with its list of tools in code that is not shown.
+    let mut hidden: Vec<At> = handlers.hidden.clone();
+    let lists = handlers.lists.iter();
+    hidden.extend(lists.filter(|list| !is_shown(program, **list, ends)));
+    unread.extend(
+        hidden
+            .into_iter()
+            .map(|at| (at, TOOLS_NOT_SHOWN.to_string())),
+    );
+    // A server gives a model its tools.
+    let servers = handlers.servers.iter();
+    ends.asks
+        .extend(servers.map(|file| program.path(*file).to_string()));
+    for at in &handlers.hidden_calls {
+        unread.push((*at, RUNS_NOT_SHOWN.to_string()));
+        ends.loose.push(Loose {
+            unsure: Unsure {
+                place: Place::of(program, *at),
+                reason: CODE_NOT_SHOWN.to_string(),
+            },
+            names: Names::all(),
+            passed_on: false,
+        });
+    }
     for (file, module) in program.files() {
         let path = program.path(file);
         for specifier in module.specifiers() {
@@ -93,7 +126,17 @@ fn given(
         .as_ref()
         .is_some_and(|l| gives_by_name(l) || l.starts_with("@mastra/"));
     let is_read = |l: &String| is_sdk(l) || makers::gives_to_a_model(l);
-    if let Some(library) = library.filter(|l| !is_read(l)) {
+    // A list that is written out was read, whatever package takes it.
+    let is_written = || {
+        let list = match program.value(tools) {
+            Value::Code(list) => list,
+            _ => return false,
+        };
+        program.kind(list) == "array"
+            && is_shown(program, tools, ends)
+            && holds_tools(program, list, MAX_INNER, ends)
+    };
+    if let Some(library) = library.filter(|l| !is_read(l) && !is_written()) {
         if named.insert(library.clone()) {
             unread.push((call, tools_of(&library)));
         }

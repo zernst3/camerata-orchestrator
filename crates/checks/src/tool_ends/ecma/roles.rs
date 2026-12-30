@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::objects::{at_times, either, members, object, pattern_of_rest, says_nothing};
+use super::protocol::Handlers;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -32,6 +33,10 @@ pub(super) enum Role<'s> {
     Calls,
     /// One tool call, or its `function` part.
     Call,
+    /// The message that asks a server for a tool: `{ params: { name, arguments } }`.
+    Message,
+    /// The `params` of such a message, with the arguments as an object.
+    Asked,
     Name,
     /// The arguments as the text the model wrote.
     Raw,
@@ -41,6 +46,8 @@ pub(super) enum Role<'s> {
     Result(At),
     /// The arguments after a check by this schema.
     Checked(At),
+    /// The arguments after a check by one of several schemas, which left nothing else in them.
+    Sifted,
     /// One field of the arguments, and who gives it.
     Field(&'s str, By),
     /// An object with the arguments under this key.
@@ -48,12 +55,29 @@ pub(super) enum Role<'s> {
 }
 
 impl Role<'_> {
+    /// A tool call, by itself or among others.
+    pub(super) fn is_a_call(&self) -> bool {
+        matches!(self, Role::Calls | Role::Call | Role::Message | Role::Asked)
+    }
+
     /// The tool call or its arguments as a whole.
     pub(super) fn is_whole(&self) -> bool {
         matches!(
             self,
-            Role::Call | Role::Raw | Role::Args(_) | Role::Checked(_) | Role::Result(_)
+            Role::Call
+                | Role::Message
+                | Role::Asked
+                | Role::Raw
+                | Role::Args(_)
+                | Role::Checked(_)
+                | Role::Sifted
+                | Role::Result(_)
         )
+    }
+
+    /// Only fields that a schema of the code names are left in it.
+    pub(super) fn is_sifted(&self) -> bool {
+        matches!(self, Role::Checked(_) | Role::Sifted)
     }
 }
 
@@ -65,6 +89,7 @@ pub(super) struct Roles<'p, 's> {
     /// Where code writes to the object a name holds.
     writes: Writes<Scoped<'s>, Write<'s>>,
     callers: CallsByFunction,
+    handlers: Handlers,
     depth: Cell<usize>,
 }
 
@@ -83,6 +108,7 @@ impl<'p, 's> Roles<'p, 's> {
             handed: RefCell::default(),
             writes: RefCell::default(),
             callers: CallsByFunction::default(),
+            handlers: Handlers::new(program),
             depth: Cell::new(0),
         }
     }
@@ -96,6 +122,10 @@ impl<'p, 's> Roles<'p, 's> {
             self.known.borrow_mut().clear();
         }
         is_new
+    }
+
+    pub(super) fn handlers(&self) -> &Handlers {
+        &self.handlers
     }
 
     /// Whether the code at `function` runs a tool that something hands it.
@@ -206,7 +236,7 @@ impl<'p, 's> Roles<'p, 's> {
                         node,
                     })? {
                         Role::Args(added) => Some(added),
-                        Role::Checked(_) => Some(Added::default()),
+                        Role::Checked(_) | Role::Sifted => Some(Added::default()),
                         _ => None,
                     }
                 })?;
@@ -230,7 +260,7 @@ impl<'p, 's> Roles<'p, 's> {
                 ..call
             }) {
                 Some(Role::Args(keys)) => added = Some(keys),
-                Some(Role::Checked(_)) => added = Some(Added::default()),
+                Some(role) if role.is_sifted() => added = Some(Added::default()),
                 _ => {}
             }
         }
@@ -300,6 +330,11 @@ impl<'p, 's> Roles<'p, 's> {
         // `const call = { name: block.name, input: block.input }`.
         match self.program.value(at) {
             Value::Code(value) if value != at => self.of(value),
+            // `options.body` of a function that is called with `{ body: args }`.
+            Value::Param(file, param) if file == at.file && !param.path.is_empty() => {
+                let node = param.function;
+                self.given_by_callers(At { file, node }, &param)
+            }
             _ => None,
         }
     }
@@ -467,7 +502,7 @@ impl<'p, 's> Roles<'p, 's> {
             }
             let keys = match self.of(here(*value)) {
                 Some(Role::Args(added)) => Some(added),
-                Some(Role::Checked(_)) => Some(Added::default()),
+                Some(role) if role.is_sifted() => Some(Added::default()),
                 _ => None,
             };
             renewed.push((*assignment, keys.clone().unwrap_or_default()));
@@ -506,7 +541,7 @@ impl<'p, 's> Roles<'p, 's> {
         };
         match role {
             Role::Args(added) => Some(Role::Args(added)),
-            Role::Checked(_) => Some(Role::Args(Added::default())),
+            Role::Checked(_) | Role::Sifted => Some(Role::Args(Added::default())),
             _ => None,
         }
     }
@@ -669,6 +704,9 @@ impl<'p, 's> Roles<'p, 's> {
         if let Some(role) = self.handed.borrow().get(&(function, param.index)).cloned() {
             return along(role);
         }
+        if param.index == 0 && self.handlers.takes_a_call(function) {
+            return along(Role::Message);
+        }
         if let Some(role) = self.item_of_list(module, function, param) {
             return along(role);
         }
@@ -738,7 +776,14 @@ impl<'p, 's> Roles<'p, 's> {
                         .iter()
                         .try_fold(role, |role, key| part(&role, key))
                 });
-            let role = whole.or_else(|| {
+            // `call({ body: args })` for `options.body`.
+            let written = || {
+                let (key, rest) = param.path.split_first()?;
+                let object = object(self.program, *arguments.get(param.index)?)?;
+                let role = self.of(members(self.program, object).get(key)?)?;
+                rest.iter().try_fold(role, |role, key| part(&role, key))
+            };
+            let role = whole.or_else(written).or_else(|| {
                 let wanted = ParamRef::new(function.file, param);
                 match given(self.program, &wanted, &arguments) {
                     Given::Code(at) => self.of(at),
@@ -751,6 +796,11 @@ impl<'p, 's> Roles<'p, 's> {
                     Some(Role::Args(all))
                 }
                 (None, role) => role,
+                (Some(one), Some(other)) if one.is_sifted() && other.is_sifted() => {
+                    Some(if one == other { one } else { Role::Sifted })
+                }
+                // One that is not checked may bring any field.
+                (Some(one), Some(Role::Args(all))) if one.is_sifted() => Some(Role::Args(all)),
                 (Some(one), Some(other))
                     if one != other
                         && [&one, &other].iter().any(|r| matches!(r, Role::Field(..))) =>
@@ -818,10 +868,13 @@ fn part<'s>(role: &Role<'s>, key: &'s str) -> Option<Role<'s>> {
             Part::Text => Some(Role::Raw),
             Part::Inner => Some(Role::Call),
         },
+        (Role::Message, "params") => Some(Role::Asked),
+        (Role::Asked, "name") => Some(Role::Name),
+        (Role::Asked, "arguments") => Some(Role::Args(Added::default())),
         (Role::Around(around), key) => (*around == key).then(|| Role::Args(Added::default())),
         (Role::Result(schema), "data") => Some(Role::Checked(*schema)),
         (Role::Args(added), key) => added.by(key).map(|by| Role::Field(key, by)),
-        (Role::Checked(_), key) => Some(Role::Field(key, By::Model)),
+        (Role::Checked(_) | Role::Sifted, key) => Some(Role::Field(key, By::Model)),
         _ => None,
     }
 }

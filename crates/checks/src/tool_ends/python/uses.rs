@@ -101,6 +101,7 @@ pub(super) fn files(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> BTree
             may_handle_calls(source) || roles.may_carry(source)
         })
         .map(|(file, _)| file)
+        .chain(roles.files_handed())
         .collect();
     let mut found = BTreeSet::new();
     while let Some(file) = open.pop() {

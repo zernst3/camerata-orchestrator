@@ -17,6 +17,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
+use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{FieldUse, FieldsOf, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
@@ -65,7 +66,7 @@ struct Found<'n> {
     uses: BTreeMap<String, Vec<FieldUse>>,
     /// The fields that code for every tool reads. This one may do without them.
     shared: BTreeMap<String, Read>,
-    seen: HashSet<At>,
+    seen: Entered<At>,
     checked: HashSet<At>,
     /// The functions that are given the tool call on the way down.
     below: HashSet<At>,
@@ -84,7 +85,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             reads: BTreeMap::new(),
             uses: BTreeMap::new(),
             shared: BTreeMap::new(),
-            seen: HashSet::new(),
+            seen: Entered::default(),
             checked: HashSet::new(),
             below: HashSet::new(),
             uses_arguments: false,
@@ -115,13 +116,13 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let lost = self.uses.iter().find(|one| {
             one.hides_fields
                 && !is_explained(one)
-                && found.seen.contains(&one.owner)
+                && found.seen.has(one.owner)
                 && one.names.has(name)
                 && !(is_own && one.spares_own)
                 && !(by_library && one.of_call)
         });
         // The columns of a table and the keys of a type are where these fields go.
-        let of_tool = |one: &&Use| found.seen.contains(&one.owner) && one.names.has(name);
+        let of_tool = |one: &&Use| found.seen.has(one.owner) && one.names.has(name);
         let taken = self.uses.iter().filter(of_tool).flat_map(|one| {
             let keys = one.takes.iter();
             let keys = keys.filter(|key| described.is_some_and(|all| all.contains(*key)));
@@ -170,7 +171,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// The code that picks the tool, and the code that calls it.
     fn up(&self, owner: At, left: usize, found: &mut Found<'_>) {
-        if found.seen.contains(&owner) {
+        if found.seen.has(owner) {
             return;
         }
         self.down(owner, MAX_FUNCTIONS, found);
@@ -204,7 +205,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// What a function reads, and the functions it gives the tool call to.
     fn down(&self, owner: At, left: usize, found: &mut Found<'_>) {
-        if !found.seen.insert(owner) {
+        if !found.seen.enter(owner) {
             return;
         }
         let Some(module) = self.program().module(owner.file) else {
@@ -221,6 +222,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 continue;
             }
             let is_for_it = names.listed().is_some();
+            if !self.is_given(module, *at, found) {
+                continue;
+            }
             self.place(module, *at, is_for_it, found);
             if is_for_it {
                 self.fits(module, *at, owner, found);
@@ -231,11 +235,47 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if let Some(function) = self.program().callee(*at) {
                 found.below.insert(function);
                 match left.checked_sub(1) {
-                    Some(left) => self.down(function, left, found),
-                    None if found.seen.contains(&function) => {}
+                    Some(left) => {
+                        let only = self.only(module, *at);
+                        let before = std::mem::replace(&mut found.seen.only, only);
+                        self.down(function, left, found);
+                        found.seen.only = before;
+                    }
+                    None if found.seen.has(function) => {}
                     None => self.lose(found, *at, TOO_DEEP),
                 }
             }
+        }
+    }
+
+    /// The fields a call gives one by one, when it gives nothing else of the tool call.
+    fn only(&self, module: &Module<'s>, call: At) -> Only {
+        let program = self.program();
+        let mut keys = BTreeSet::new();
+        for node in module.arguments(call.node) {
+            let at = At { node, ..call };
+            let parts = object(program, at).map(|object| members(program, object).list);
+            let parts = parts.into_iter().flatten().map(|(_, at)| at);
+            for at in std::iter::once(at).chain(parts) {
+                match self.flow.roles.of(at) {
+                    Some(Role::Field(key, _)) => {
+                        keys.insert(key.to_string());
+                    }
+                    Some(Role::Name) | None => {}
+                    Some(_) => return None,
+                }
+            }
+        }
+        Some(keys)
+    }
+
+    /// Whether the place has to do with this tool. In a function that gets single fields, the name
+    /// of one that only another tool gives has not.
+    fn is_given(&self, module: &Module<'s>, at: At, found: &Found<'_>) -> bool {
+        let is_name = module.tree.kind(at.node).contains("identifier");
+        match self.flow.roles.of(at).filter(|_| is_name) {
+            Some(Role::Field(key, _)) => found.seen.gets(key),
+            _ => true,
         }
     }
 
@@ -295,7 +335,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     );
                 }
             }
-            Role::Name | Role::Calls | Role::Call => return,
+            Role::Name | Role::Calls | Role::Call | Role::Message | Role::Asked => return,
             _ => {}
         }
         found.uses_arguments |= is_for_it;
@@ -374,7 +414,7 @@ pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, module: &Module<'_>, at: At) ->
         }
     };
     let role = flow.roles.of(here(on))?;
-    matches!(role, Role::Args(_) | Role::Checked(_))
+    (matches!(role, Role::Args(_)) || role.is_sifted())
         .then(|| constant(flow.program, here(key)))
         .flatten()
 }
@@ -398,7 +438,7 @@ pub(super) fn calls_of_own<'s>(
             let call = At { file, node };
             for (index, node) in module.arguments(node).into_iter().enumerate() {
                 let role = roles.of(At { file, node });
-                let role = role.filter(|role| role.is_whole() && *role != Role::Call);
+                let role = role.filter(|role| role.is_whole() && !role.is_a_call());
                 found.extend(role.map(|role| (call, index, role)));
             }
         }

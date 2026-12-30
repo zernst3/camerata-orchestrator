@@ -94,6 +94,7 @@ pub(super) const NO_ANSWER: &str = "it holds no code, and no code is seen that a
 
 pub(super) const NAME_IS_MADE: &str = "the name of a tool is made while the app runs";
 pub(super) const TOOLS_NOT_SHOWN: &str = "a list of tools that the code does not show";
+pub(super) const RUNS_NOT_SHOWN: &str = "the code a server runs its tools with";
 pub(super) const TOOL_NOT_SHOWN: &str = "a tool that the code does not show";
 
 /// Whether a function that gets a value is one others hand in to be told: `on_tool_call`,

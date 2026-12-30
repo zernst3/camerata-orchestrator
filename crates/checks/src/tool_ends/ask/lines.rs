@@ -1,6 +1,6 @@
 //! Whether the lines of an answer show what it says.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 mod converted;
 mod joins;
@@ -15,8 +15,8 @@ use crate::tool_ends::compare::words;
 use pick::{pick, Held, Pick};
 
 pub(super) struct Files<'s> {
-    sources: HashMap<&'s str, &'s str>,
-    trees: HashMap<&'s str, Syntax<'s>>,
+    sources: BTreeMap<&'s str, &'s str>,
+    trees: BTreeMap<&'s str, Syntax<'s>>,
 }
 
 /// How the code of a tool is called when an object holds it.
@@ -36,7 +36,7 @@ struct Call<'s> {
 
 impl<'s> Files<'s> {
     pub(super) fn new(files: &'s [(String, String)]) -> Self {
-        let mut trees = HashMap::new();
+        let mut trees = BTreeMap::new();
         for (path, source) in files {
             let parsed = match path.ends_with(".py") {
                 true => python::parse(source),
