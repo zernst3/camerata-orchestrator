@@ -163,3 +163,26 @@ The three further apps are as before: 7 of 11 certain, 3 can't tell, 1 passed ov
 
 21. **Names of tools in a Dockerfile.** `ENV PIP_NO_CACHE_DIR=1` is reported as a mistake for `NO_CACHE`, once the same Dockerfile gives the app two settings that it reads. The line stands in very many Dockerfiles. The same happens with `PIP_INDEX_URL`, `UV_CACHE_DIR`, `POETRY_CACHE_DIR`, `NPM_CONFIG_CACHE_DIR`, `GUNICORN_CMD_ARGS`, `HF_CACHE_DIR` and `PLAYWRIGHT_BROWSERS_PATH` when the code reads the end of the name: all eight were tried, each with and without a default in the code, and all are certain. `started.rs` has a list with `PIP_`, `UV_`, `NPM_` and `GUNICORN_` already, but the comparison with similar names doesn't ask it. A list will never be whole. So better ask the other way round: a word **in front** is a proof only when it is the word of the app or one that the app's other settings have. The control with `SHOP_CACHE_DIR` for `CACHE_DIR` is right and should stay.
 22. **A part of the settings that is loaded only when somebody chooses it.** `conf/settings/aws.py` with `os.environ["AWS_KEY"]`, while the app starts with `conf.settings.production`: "the program stops without it as soon as this file is loaded". Nobody who leaves the choice alone loads the file, and an example for the normal way doesn't have to name it. The same with `kind === "aws" ? require("./aws") : require("./local")`, and with `import_module(f"shop.store.{kind}")`. A file that no other file loads counts as a start of the program (`loading.rs`). It should do so only when something names it as a start: `DJANGO_SETTINGS_MODULE`, a command, a Dockerfile, an entry of the package. Otherwise "can't tell: this part may be left out". The control where the start does choose `aws` is reported, and rightly.
+
+### A sixth look, `afa71ae8f`
+
+Still no verdict. **Both kinds of false reports from the fifth look are repaired**, with one rest: all 16 cases with names of tools (cause 21) are quiet, and so are three of the four cases of a part that somebody chooses (cause 22). 17 further apps were written to see whether the repairs hide a real fault. A needed setting without an example stays certain for every start that was tried: a script in the Dockerfile, `gunicorn`, a factory, an entry point, `npm start`, `main`, pm2, or no start named at all. An address in a schedule behind a home page is certain now on the small app.
+
+| | Start | `4ad0bf49b` | `afa71ae8f` |
+|---|---|---|---|
+| Reported for certain, of 24 | 0 | 7 | 7 |
+| Can't tell, or left to a person | 11 | 14 | 13 |
+| Passed over without a word | 13 | 3 | 4 |
+| False reports on these apps | 0 | 0 | 0 |
+| Can't tell on the 5 unchanged apps, as the program counts | 34 | 9 | 10 |
+
+The three further apps are as before: 7 of 11 certain. The time is as before.
+
+**Please repair these before the marker. The first one reports correct code, the second loses a fault:**
+
+23. **Two settings that differ in one letter, and both are right (new, `odd_words.rs`).** 18 correct pairs were tried, each with one of the two in the example and the other optional with a default. Three are reported for certain: `MAIL_MODE` beside `MAIL_MODEL`, `SMTP_BCC` beside `SMTP_CC`, and `TIMEOUT_S` beside `TIMEOUT_MS`. "The word stands nowhere else" doesn't show that nobody means it: in a small app a good word stands only once too. Reading the setting with a default is a sign that leaving it out of the example is on purpose. What would be a proof: the code reads only the odd name and has the right one nowhere, or the odd name is needed. When the code reads both, "for a person to decide" is the honest place. A word of one to three letters should never count as a typing mistake.
+24. **A name with the word of a tool is dropped, also when the app reads it itself (new, a fault goes missing).** The longer list in `started.rs` now has `PLAYWRIGHT_`, `HF_` and `POETRY_`. A code that reads `HF_TOKEN`, and a second compose file that only adds `HF_TOKN` to the service: certain before, no line at all now. The same for the other two. A planted fault of the first set is lost in this way. When the code reads a setting that is one letter away, or has the same first word, the name is one of the app's. The repair for cause 21 (a word in front that isn't the app's) needs no longer list.
+25. **`%NAME%` in a `.bat` file counts as setting it** (`in_data` in `mentions.rs`). `IF "%QUEUE_URL%" == ""` only asks for it. The line then says "the code or another file may set it", and nothing does. `$env:NAME` in PowerShell is read rightly.
+26. **The rest of cause 22:** `kind === "aws" ? require("./aws") : require("./local")` is still certain. `isAws && require("./aws")` is handled now, the two arms of a `?:` are not.
+
+**Open for point 2:** on the real app the addresses of cause 15 have the right reason now ("a rule may send the address somewhere else"), but the line names only the file with the rule. The schedule that can't be judged isn't named, so nobody can look it up. Causes 16 (with a word that stands elsewhere), 17 and 18 still hold most of the rest.

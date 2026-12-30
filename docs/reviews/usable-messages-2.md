@@ -73,3 +73,24 @@ Each cause was tried alone on a small app or on a changed copy.
 ## Not checked
 
 The test suite and clippy were not run again here. Of the 40 faults every line of the program was read by hand; "can't tell" is counted generously, also where the reason is wrong (causes 4, 5 and 6). The small apps show what the check does with a way of writing, not how often it occurs. The apps are packages from public registries, so files of their repositories can be missing, such as the settings of a build tool.
+
+## A look between, `1d25794fa`
+
+No verdict, because nothing is marked as ready. The commits after marker 2 were measured on the same nine apps and on all small apps.
+
+| | Marker 2 | `1d25794fa` |
+|---|---|---|
+| Reported for certain, of 40 | 16 | 19 |
+| False reports on real apps | 0 | 0 |
+| Correct small apps with a report | 13 | those of kinds 3 to 6 above. Kinds 1 and 2 are quiet in every way that was tried |
+| Certain reports that got lost | | none, once the next point is left aside |
+
+**Cause 2 is repaired and is worth what it promised:** the app with the library under its own name now has 49 pairs that agree, where it had 2, and three planted faults that nobody could see are certain. Its false report did not come to light, because kind 1 was repaired first. Cause 1 is better: one more fault is certain, and the uses of the Python server that send nothing keep nothing open any more. Handlers behind a login (cause 3) are compared.
+
+**One new mistake, please repair it before the marker.** A `package.json` with both packages on one line switches off everything about Socket.IO on the server:
+
+`"dependencies": { "socket.io": "^4", "socket.io-client": "^4" }`
+
+`named_in_settings` in `alias.rs` takes the last key before the library. Here this is the package beside it, so `socket.io` counts as another name for the client. Every message then ends in "this use of the library is not followed", at `new Server(...)`. It is the same with `globals: { "socket.io": "io", "socket.io-client": "io" }` in the settings of a build tool. With one package on each line it is right. Two things would help: between the colon and the library there may be only a quote, a path or a call, no comma; and a package that the repository asks for by itself is never another name for this one.
+
+**A reason that isn't true:** a task name that nothing has is now said to be a name that "also stands here", at a place that puts together `f"package.{name}"` and only compares it with a list. Nothing is started there, and the place of the start itself isn't named any more. The `def` rule (cause 6) works; this text built for another purpose takes its place.
