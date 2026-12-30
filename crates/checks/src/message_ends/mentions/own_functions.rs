@@ -5,18 +5,23 @@
 //! same way. When nearly every name that is sent also stands somewhere else in the code, that is
 //! where they are taken. Then a name that stands nowhere else has no other end, and neither has a
 //! name that is asked for beside them and that nothing sends.
+//!
+//! The same words alone are no proof: a menu has `copy` and `undo` too. So the place that asks has
+//! to run in a program that receives on this very connection. And it must not get its words from
+//! somewhere else: from calls that show them, or from a package that runs it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::{Kind, Other};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
-use crate::client_server::syntax::At;
+use crate::client_server::syntax::{At, FileId, Value};
 use crate::client_server::Place;
-use crate::message_ends::code::Code;
+use crate::message_ends::code::{Code, Run};
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::Pattern;
+use crate::message_ends::readers::web_socket::received_out_of_sight;
 
 pub(in crate::message_ends) const ROAD: Road = Road {
     name: "Messages through functions of the app",
@@ -43,14 +48,22 @@ pub(in crate::message_ends) struct Names {
 struct Asked {
     repo: String,
     names: Vec<(String, Place)>,
+    /// The roads on which its program receives.
+    roads: BTreeSet<&'static str>,
 }
 
 /// Every place of the code that compares one thing with several texts, and every call.
-pub(in crate::message_ends) fn asked(code: &Code<'_, '_>, repo: &str, found: &mut Names) {
+pub(in crate::message_ends) fn asked(
+    code: &Code<'_, '_>,
+    repo: &str,
+    lists: &Lists,
+    found: &mut Names,
+) {
+    let receivers = receivers(code, repo, lists);
     for (file, module) in code.program.files() {
         let at_file = file;
         let tree = &module.tree;
-        let mut of: BTreeMap<(NodeId, &str), Vec<NodeId>> = BTreeMap::new();
+        let mut of: BTreeMap<(NodeId, &str), (NodeId, Vec<NodeId>)> = BTreeMap::new();
         for node in tree.subtree(tree.root()) {
             match tree.kind(node) {
                 "call_expression" => {
@@ -76,8 +89,10 @@ pub(in crate::message_ends) fn asked(code: &Code<'_, '_>, repo: &str, found: &mu
                 "switch_case" => {
                     let value = tree.child(node, "value").filter(|v| tree.is(*v, "string"));
                     let whole = tree.parent(tree.parent(node));
+                    let what = tree.child(whole, "value").unwrap_or(whole);
                     if let Some(value) = value.filter(|_| does_something(tree, node)) {
-                        of.entry((whole, "")).or_default().push(value);
+                        let (_, all) = of.entry((whole, "")).or_insert((what, Vec::new()));
+                        all.push(value);
                     }
                 }
                 "binary_expression" => {
@@ -99,14 +114,17 @@ pub(in crate::message_ends) fn asked(code: &Code<'_, '_>, repo: &str, found: &mu
                     while function != tree.root() && !is_function(tree.kind(function)) {
                         function = tree.parent(function);
                     }
-                    of.entry((function, tree.text(what)))
-                        .or_default()
-                        .push(text);
+                    let asks = of.entry((function, tree.text(what)));
+                    asks.or_insert((what, Vec::new())).1.push(text);
                 }
                 _ => {}
             }
         }
-        for texts in of.into_values() {
+        let meet = |other: &FileId| code.program.programs().meet(*other, file);
+        let roads = receivers.iter().filter(|(_, all)| all.iter().any(meet));
+        let roads: BTreeSet<&'static str> = roads.map(|(road, _)| *road).collect();
+        for (what, texts) in of.into_values() {
+            let is_open = !roads.is_empty() && !has_words_of_its_own(code, At { file, node: what });
             let read = |node: NodeId| {
                 let text = tree.text(node);
                 let inside = text.get(1..text.len().saturating_sub(1))?;
@@ -116,9 +134,98 @@ pub(in crate::message_ends) fn asked(code: &Code<'_, '_>, repo: &str, found: &mu
             found.asked.push(Asked {
                 repo: repo.to_string(),
                 names: texts.into_iter().filter_map(read).collect(),
+                roads: match is_open {
+                    true => roads.clone(),
+                    false => BTreeSet::new(),
+                },
             });
         }
     }
+}
+
+/// Whether the code shows where the asking function gets its words, and that is no connection: a
+/// menu calls `run("copy")`, and `useReducer(reduce)` or a key runs a function of its own.
+fn has_words_of_its_own(code: &Code<'_, '_>, what: At) -> bool {
+    let Some(module) = code.program.module(what.file) else {
+        return false;
+    };
+    let mut node = module.bare(what.node);
+    let mut fields = Vec::new();
+    while let Some(of) = module.tree.child(node, "object") {
+        fields.extend(
+            module
+                .tree
+                .child(node, "property")
+                .map(|p| module.tree.text(p)),
+        );
+        node = module.bare(of);
+    }
+    let file = what.file;
+    let Value::Param(file, param) = code.program.value(At { file, node }) else {
+        return false;
+    };
+    fields.extend(param.path.iter().rev());
+    let runs = code.runs_of(At {
+        file,
+        node: param.function,
+    });
+    let is_own = |run: &Run| match run {
+        Run::NotShown => false,
+        // `connect(run)` of the app's own code may give it messages.
+        Run::Handed(call) => {
+            let listens = code.method(*call).is_some_and(|(_, method)| {
+                method == "addEventListener" && !says_message(code, *call)
+            });
+            let maker = code.called_from(*call);
+            let is_package =
+                maker.is_some_and(|(package, _)| !package.is_empty() && !code.is_hidden(&package));
+            listens || is_package
+        }
+        Run::Called(call) => {
+            let given = code.argument(*call, param.index);
+            given.is_some_and(|given| match fields.as_slice() {
+                [] => code.names(given).iter().all(|n| !n.pattern.is_open()),
+                [field] => code.object(given).is_some_and(|object| {
+                    let names = code.names_of_member(object, field).unwrap_or_default();
+                    !names.is_empty() && names.iter().all(|n| !n.pattern.is_open())
+                }),
+                _ => false,
+            })
+        }
+    };
+    !runs.is_empty() && runs.iter().all(is_own)
+}
+
+/// `window.addEventListener("message", f)`
+fn says_message(code: &Code<'_, '_>, call: At) -> bool {
+    let names = code.argument(call, 0).map(|name| code.names(name));
+    names.is_none_or(|names| {
+        let mut names = names.iter();
+        names.any(|n| n.pattern.plain().is_none_or(|name| name == "message"))
+    })
+}
+
+/// The files of a repository that receive something, by road.
+fn receivers(
+    code: &Code<'_, '_>,
+    repo: &str,
+    lists: &Lists,
+) -> BTreeMap<&'static str, BTreeSet<FileId>> {
+    let ends = lists.ends.iter().filter(|end| end.side == Side::Receives);
+    let ends = ends.map(|end| (&end.repo, end.road.name, &end.place));
+    let gaps = lists.gaps.iter().filter_map(|gap| {
+        let road = match gap.side {
+            Some(Side::Receives) => gap.road,
+            _ => received_out_of_sight(gap),
+        };
+        Some((&gap.repo, road?, &gap.place))
+    });
+    let mut found: BTreeMap<&'static str, BTreeSet<FileId>> = BTreeMap::new();
+    for (_, road, place) in ends.chain(gaps).filter(|(of, ..)| *of == repo) {
+        let file = code.program.file_at(&place.file);
+        found.entry(road).or_default().extend(file);
+    }
+    found
 }
 
 /// `case "ignore": return;` waits for nothing.
@@ -152,7 +259,8 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
             }
             false => end.road.name.starts_with("Web sockets"),
         };
-        end.side == Side::Sends && is_open
+        // Somebody else's server takes what is sent there, and no function of the app.
+        end.side == Side::Sends && is_open && end.other_end == OtherEnd::InTheCode
     };
     let taken: HashSet<&str> = lists
         .ends
@@ -160,19 +268,40 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
         .filter(|end| end.side == Side::Receives)
         .filter_map(|end| end.name.plain())
         .collect();
-    let asked = &names.asked;
-    let of_asked = asked.iter().flat_map(|a| {
-        let names = a.names.iter();
-        names.map(|(name, place)| (name.as_str(), (a.repo.as_str(), place)))
-    });
-    let of_asked: HashMap<&str, (&str, &Place)> = of_asked.collect();
+    // On the way back the same name is another message.
+    let is_taken_there: HashSet<(&str, String)> = lists
+        .ends
+        .iter()
+        .filter(|end| end.side == Side::Receives)
+        .filter_map(|end| Some((end.road.name, end.name.plain()?.to_string())))
+        .collect();
+    let is_taken_there =
+        |end: &End, name: &str| is_taken_there.contains(&(end.road.name, name.to_string()));
+    let used: HashSet<&str> = lists
+        .ends
+        .iter()
+        .filter(|end| is_loose(end))
+        .map(|end| end.road.name)
+        .collect();
+    let asked: Vec<&Asked> = names
+        .asked
+        .iter()
+        .filter(|asked| asked.roads.iter().any(|road| used.contains(road)))
+        .collect();
+    let mut of_asked: HashMap<&str, Vec<(&str, &Place)>> = HashMap::new();
+    for one in &asked {
+        for (name, place) in &one.names {
+            let of = of_asked.entry(name.as_str()).or_default();
+            of.push((one.repo.as_str(), place));
+        }
+    }
     // Each function that sends has names of its own. One may talk to the plugins of the app.
     let mut by_function: BTreeMap<&str, (BTreeSet<&str>, BTreeSet<&str>)> = BTreeMap::new();
     for end in lists.ends.iter().filter(|end| is_loose(end)) {
         let name = end
             .name
             .plain()
-            .filter(|n| !taken.contains(n) && is_a_name(n));
+            .filter(|n| !is_taken_there(end, n) && is_a_name(n));
         let Some(name) = name else {
             continue;
         };
@@ -220,10 +349,11 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
         });
     };
     for name in &there {
-        let (repo, place) = of_asked[name];
-        takes(name, repo, place);
+        if let Some((repo, place)) = of_asked[name].last() {
+            takes(name, repo, place);
+        }
     }
-    for one in asked {
+    for one in &asked {
         let known = one.names.iter().filter(|(n, _)| sent.contains(n.as_str()));
         if known.count() * 3 < one.names.len() * 2 {
             continue;
@@ -241,7 +371,9 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
         .map(ToString::to_string)
         .collect();
     for end in &mut lists.ends {
-        if is_loose(end) && end.name.plain().is_some_and(|name| moved.contains(name)) {
+        let mut name = end.name.plain().into_iter();
+        let is_moved = name.any(|name| moved.contains(name) && !is_taken_there(end, name));
+        if is_loose(end) && is_moved {
             end.road = ROAD;
             end.channel = Pattern::any();
             end.other_end = OtherEnd::InTheCode;

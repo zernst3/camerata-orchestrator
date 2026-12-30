@@ -81,3 +81,21 @@ fn a_message_that_goes_on_under_its_name() {
         );
     }
 }
+
+/// Some platforms call a method of a class with each message, and the connection comes first.
+#[test]
+fn a_class_that_the_platform_calls() {
+    let page = "const socket = new WebSocket(`wss://${location.host}/live`);\nconst tell = (message) => socket.send(JSON.stringify(message));\ntell({ type: \"paid\", order: 1 });\ntell({ type: \"sent\", at: 1 });\nsocket.onmessage = (event) => {\n  const message = JSON.parse(event.data);\n  if (message.type === \"done\") show(message.id.toFixed());\n};\n";
+    let server = "export class Room {\n  constructor(state) { this.state = state; }\n  async webSocketMessage(ws, text) {\n    if (typeof text !== \"string\") return;\n    const message = JSON.parse(text);\n    if (message.type === \"paid\") pay(message.order.toFixed());\n    if (message.type === \"sent\") mark(message.at.toFixed());\n    ws.send(JSON.stringify({ type: \"done\", id: 1 }));\n  }\n}\n";
+    let of = |server: &str| repo(&[("worker/room.ts", server), ("web/live.ts", page)]);
+    let right = of(server);
+    right.is_right();
+    for (from, to) in [
+        ("message.order", "message.orderId"),
+        ("\"sent\"", "\"left\""),
+        ("id: 1", "key: 1"),
+    ] {
+        let wrong = of(&server.replace(from, to));
+        assert!(!wrong.found.differences.is_empty(), "{:#?}", lines(&wrong));
+    }
+}

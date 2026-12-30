@@ -587,7 +587,7 @@ impl<'p, 's> Code<'p, 's> {
 
     /// A package of another inspected repository, a file that is missing (generated, or not
     /// given), or a short name for a folder that no setting explains.
-    fn is_hidden(&self, package: &str) -> bool {
+    pub(super) fn is_hidden(&self, package: &str) -> bool {
         const SHORT: &[&str] = &[".", "/", "~", "#", "$", "@/"];
         let is_own = |own: &String| {
             let rest = package.strip_prefix(own.as_str());

@@ -111,7 +111,13 @@ pub(in crate::message_ends) fn kinds_of_value(code: &Code<'_, '_>, function: At)
     if !as_object.follow_value(function) {
         return Vec::new();
     }
-    as_text.follow_wire(function, Wire { text: Vec::new() });
+    as_text.follow_wire(
+        function,
+        Wire {
+            text: Vec::new(),
+            at: 0,
+        },
+    );
     let mut found: Vec<Kinds> = Vec::new();
     for look in [&as_object, &as_text] {
         let all = [false, true].map(|inner| told_apart(look, inner));

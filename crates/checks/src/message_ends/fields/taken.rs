@@ -180,6 +180,8 @@ impl Condition {
 #[derive(Debug, Clone)]
 pub(in crate::message_ends) struct Wire {
     pub(in crate::message_ends) text: Vec<String>,
+    /// Which value of the handler it is.
+    pub(in crate::message_ends) at: usize,
 }
 
 /// The value that stands for the event of a web socket.
@@ -833,17 +835,21 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     /// the message is what `JSON.parse` makes of that text. `false` when the code doesn't show
     /// the function.
     pub(super) fn follow_wire(&mut self, handler: At, wire: Wire) -> bool {
+        let at = wire.at;
         self.wire = Some(wire);
-        self.follow_first(handler, EVENT)
+        self.follow_one(handler, at, EVENT)
     }
 
     /// The first value is the message.
     pub(super) fn follow_value(&mut self, handler: At) -> bool {
-        self.wire = Some(Wire { text: Vec::new() });
-        self.follow_first(handler, 0)
+        self.wire = Some(Wire {
+            text: Vec::new(),
+            at: 0,
+        });
+        self.follow_one(handler, 0, 0)
     }
 
-    fn follow_first(&mut self, handler: At, value: usize) -> bool {
+    fn follow_one(&mut self, handler: At, at: usize, value: usize) -> bool {
         let Some(function) = self.code.function(handler) else {
             return false;
         };
@@ -851,7 +857,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             return false;
         };
         let own = self.code.bound(handler).unwrap_or(0);
-        if let Some(first) = parameters(module, function.node).get(own) {
+        if let Some(first) = parameters(module, function.node).get(own + at) {
             let event = From {
                 path: Path::of(value),
                 ..From::default()

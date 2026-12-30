@@ -38,6 +38,7 @@ pub(in crate::message_ends) const TO_SERVER: Road = Road {
 pub(in crate::message_ends) const NO_NAME: &str = "Web sockets, messages without a type";
 /// Connections that the reader loses sight of.
 const HANDED_ON: &str = "Web sockets that are made here and used out of sight";
+const SERVER_HANDED_ON: &str = "Web sockets of a server that is made here and used out of sight";
 pub(in crate::message_ends) const NOT_COMPARED: &str = "messages of this kind are not read";
 pub(in crate::message_ends) const ELSEWHERE: &str =
     "the code does not show the program at the other end of this web socket";
@@ -108,6 +109,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
     for call in code.calls() {
         walk.made_by(call);
     }
+    walk.by_the_platform();
     if !walk.parts.is_empty() || code.uses_package(|package| package == "ws") {
         for call in code.calls() {
             walk.by_name(call);
@@ -200,7 +202,7 @@ impl<'s> Walk<'_, '_, 's> {
         }
         let is_used = self.parts.get(&Part::Server).is_some_and(|p| !p.is_empty());
         if !is_used {
-            self.out_of_sight(call);
+            self.out_of_sight(call, Part::Server);
         }
         self.parts.entry(Part::Server).or_default().insert(call);
     }
@@ -251,7 +253,7 @@ impl<'s> Walk<'_, '_, 's> {
         // Nothing of it is read, and somebody has to know.
         let is_made_here = matches!(start, Start::Made(_));
         if is_made_here && before == self.seen.len() + self.lists.gaps.len() {
-            self.out_of_sight(at);
+            self.out_of_sight(at, part);
         }
     }
 
@@ -406,10 +408,13 @@ impl<'s> Walk<'_, '_, 's> {
         }
     }
 
-    fn out_of_sight(&mut self, at: At) {
+    fn out_of_sight(&mut self, at: At, part: Part) {
         let gap = self.code.gap(None, TO_APP, at, NOT_COMPARED);
         self.lists.gaps.push(Gap {
-            road: Some(HANDED_ON),
+            road: Some(match part {
+                Part::App => HANDED_ON,
+                Part::Server => SERVER_HANDED_ON,
+            }),
             ..gap
         });
     }
@@ -436,7 +441,39 @@ impl<'s> Walk<'_, '_, 's> {
         Some(At { node, ..at })
     }
 
+    /// `class Room { webSocketMessage(ws, message) {} }`: the platform calls it.
+    fn by_the_platform(&mut self) {
+        const CALLED: &str = "webSocketMessage";
+        for (file, module) in self.code.program.files() {
+            let tree = &module.tree;
+            if !tree.text(tree.root()).contains(CALLED) {
+                continue;
+            }
+            for node in tree.subtree(tree.root()) {
+                let name = tree.child(node, "name").map(|name| tree.text(name));
+                if !tree.is(node, "method_definition") || name != Some(CALLED) {
+                    continue;
+                }
+                let method = At { file, node };
+                self.follow(Start::Param(method, 0), method, Part::Server, false);
+                self.receives_as(method, method, Part::Server, ("", 1), false);
+            }
+        }
+    }
+
     fn receives(&mut self, at: At, handler: At, part: Part, text: &str, is_elsewhere: bool) {
+        self.receives_as(at, handler, part, (text, 0), is_elsewhere);
+    }
+
+    /// `text` is the field that holds the text of the message, in the value at `index`.
+    fn receives_as(
+        &mut self,
+        at: At,
+        handler: At,
+        part: Part,
+        (text, index): (&str, usize),
+        is_elsewhere: bool,
+    ) {
         if !self.seen.insert((at, part)) {
             return;
         }
@@ -455,6 +492,7 @@ impl<'s> Walk<'_, '_, 's> {
                 .into_iter()
                 .filter(|t| !t.is_empty())
                 .collect(),
+            at: index,
         };
         let Some(found) = kinds(code, handler, wire) else {
             let gap = code.gap(Some(Side::Receives), road, at, NOT_FOLLOWED);
@@ -511,6 +549,15 @@ pub(super) fn messages(code: &Code<'_, '_>, at: At) -> Vec<(At, Option<By>)> {
         Some((of?, by))
     });
     items.collect()
+}
+
+/// The road on which something receives that is made here and used out of sight.
+pub(in crate::message_ends) fn received_out_of_sight(gap: &Gap) -> Option<&'static str> {
+    match gap.road? {
+        HANDED_ON => Some(Part::App.receives_on().name),
+        SERVER_HANDED_ON => Some(Part::Server.receives_on().name),
+        _ => None,
+    }
 }
 
 /// `JSON.stringify(message)`
