@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::do_block::has_word;
 use super::query_text::{
     assignment_sign, assignments, closing, is_literal, is_name, is_text, split_top_level, unwrap,
     walk, whole_call, Assignments, Value,
@@ -127,9 +128,11 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
                 let statement = split_top_level(&body[words[i].0..], ";")[0];
                 let after = &body[words[i].0 + statement.len()..];
                 found.extend(
-                    kept_by(statement, all).into_iter().filter(|name| {
-                        set_once_before(name, all, params) && !set_after(name, after)
-                    }),
+                    kept_by(statement, &body[..words[i].0], all)
+                        .into_iter()
+                        .filter(|name| {
+                            set_once_before(name, all, params) && !set_after(name, after)
+                        }),
                 );
             }
             depth += 1;
@@ -138,8 +141,9 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
     found
 }
 
-/// The names whose other values do not get past `if ... then ...`, a statement without its `;`.
-fn kept_by(statement: &str, all: &Assignments) -> Vec<String> {
+/// The names whose other values do not get past `if ... then ...`, a statement without its `;` that
+/// stands behind `before`.
+fn kept_by(statement: &str, before: &str, all: &Assignments) -> Vec<String> {
     let mut then = None;
     walk(statement, |at, depth, word| {
         if depth == 0 && word.eq_ignore_ascii_case("then") {
@@ -162,8 +166,20 @@ fn kept_by(statement: &str, all: &Assignments) -> Vec<String> {
     alternatives(&statement["if".len()..then])
         .into_iter()
         .filter_map(|part| other_than_listed(part, all))
-        .filter(|name| leaves || sets.as_ref() == Some(name))
+        .filter(|name| leaves || (sets.as_ref() == Some(name) && !is_handed_on(name, before)))
         .collect()
+}
+
+/// Whether another variable already holds something of what `name` was in `body`: a fixed value
+/// for `name` changes nothing about that one.
+fn is_handed_on(name: &str, body: &str) -> bool {
+    let (earlier, _) = assignments(body);
+    let mut others = earlier.iter().filter(|(target, _)| *target != name);
+    others.any(|(_, values)| {
+        values.iter().any(|value| match value {
+            Value::Is(text) | Value::FilledBy(text) => has_word(&text.to_lowercase(), name),
+        })
+    })
 }
 
 /// The sides of the `OR`s of a condition.

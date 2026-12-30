@@ -279,6 +279,8 @@ fn what_stands_beside_the_comparison_does_not_undo_it() {
     let fires = [
         // In a branch, behind a `case` and another `if`.
         format!("begin if c = 'x' then v := case when true then 'a' end; if true then null; end if; {gate} end if; {run} end;"),
+        // The text was built before the parameter got its fixed value.
+        format!("begin v := 'select ' || p; if p not in ('a', 'b') then p := 'a'; end if; execute v; end;"),
         format!("begin {gate} p := c; {run} end;"),
         format!("begin while c = 'x' loop {gate} end loop; {run} end;"),
         format!("begin if p not in ('a', 'b') then v := 'a'; end if; {run} end;"),
