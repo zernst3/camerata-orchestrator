@@ -39,7 +39,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use camerata_api_types::app_database::{
-    Asks, Fields, Hides, Name, NotRead, OfRows, Place, Query, RepoDatabase, Shown,
+    Asks, Fields, Hides, InSome, Name, NotRead, OfRows, Place, Query, RepoDatabase, Shown,
 };
 
 pub(super) use self::address::settle;
@@ -376,6 +376,7 @@ impl<'s> Asking<'_, 's> {
                 sql: None,
                 conflict: Vec::new(),
                 sometimes: Vec::new(),
+                in_some: Vec::new(),
                 total: None,
                 perhaps: None,
                 instead_of: Vec::new(),
@@ -426,6 +427,7 @@ impl<'s> Asking<'_, 's> {
                 sql: None,
                 conflict: read.conflict,
                 sometimes: read.sometimes,
+                in_some: read.in_some,
                 total: read.total,
                 perhaps: self.addresses.perhaps(client),
                 instead_of: all
@@ -634,6 +636,7 @@ impl<'s> Asking<'_, 's> {
         let rows_may_hold_more = reading.holds_more();
         let conflict = reading.conflict_columns();
         let sometimes = reading.only_sometimes();
+        let in_some = reading.not_in_each();
         let total = reading.total();
         let (reads, writes, related) = reading.into_parts();
         Read {
@@ -648,6 +651,7 @@ impl<'s> Asking<'_, 's> {
             all_columns,
             conflict,
             sometimes,
+            in_some,
             total,
             under,
             open: (is_mixed || (varies && !is_one)).then_some(reasons::MIXED),
@@ -691,6 +695,9 @@ impl<'s> Asking<'_, 's> {
                 let all = row.all && !is_empty && row.of.iter().all(is_checked);
                 let sometimes = row.sometimes.intersection(&row.names).cloned();
                 reading.sometimes(sometimes);
+                if link.method != "update" {
+                    reading.in_some(row.in_some());
+                }
                 reading.write(row.names, all);
                 if link.method != "update" && row.of.is_empty() {
                     reading.adds_rows();
@@ -823,6 +830,7 @@ impl<'s> Asking<'_, 's> {
             all_columns: false,
             conflict: Vec::new(),
             sometimes,
+            in_some: Vec::new(),
             total: None,
             under,
             open,
@@ -837,6 +845,7 @@ struct Read {
     /// The columns of `onConflict`.
     conflict: Vec<String>,
     sometimes: Vec<String>,
+    in_some: Vec<InSome>,
     total: Option<String>,
     /// Calls that a condition in a helper decides on and whose names are not all shown.
     under: Vec<String>,

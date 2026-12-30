@@ -19,8 +19,8 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::app_database::{
-    Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, LiveName, Name,
-    NotCompared, NotCovered, OfRows, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace,
+    Argument, Asks, Comparison, Difference, Does, Fields, Function, InSome, InTypesOnly, LiveName,
+    Name, NotCompared, NotCovered, OfRows, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace,
     SecondMeasure, Shown, SqlGoes, TablesUsed, Used, What, Why, FORMAT,
 };
 
@@ -259,6 +259,8 @@ struct Pass<'a> {
     rests_on_measure: bool,
     /// The names that only some forms of the row of the query have.
     sometimes: &'a [String],
+    /// The names that some forms of the row of the query do not have.
+    in_some: &'a [InSome],
     /// The other tables that the query may ask instead.
     instead_of: &'a [Name],
     /// Whether a model asks, and not a query.
@@ -289,6 +291,7 @@ impl<'a> Pass<'a> {
             is_said: false,
             rests_on_measure: false,
             sometimes: &[],
+            in_some: &[],
             instead_of: &[],
             by_model: false,
             used: BTreeSet::new(),
@@ -389,6 +392,7 @@ impl<'a> Pass<'a> {
         self.does = &query.does;
         self.sql = query.sql;
         self.sometimes = &query.sometimes;
+        self.in_some = &query.in_some;
         self.instead_of = &query.instead_of;
         let database = (self.look).database_of(self.repo, query.database.as_deref());
         self.database = database;
@@ -623,17 +627,26 @@ impl<'a> Pass<'a> {
         may_hold_more: bool,
     ) {
         let given: BTreeSet<String> = given.iter().cloned().collect();
-        for needed in self.look.needed(database, table, &given) {
+        let in_some = |name: &str| self.in_some.iter().find(|one| one.name == name);
+        let in_each: BTreeSet<String> = given
+            .iter()
+            .filter(|n| in_some(n).is_none())
+            .cloned()
+            .collect();
+        for needed in self.look.needed(database, table, &in_each) {
             // It is given under an old or a wrong name, and that is said already.
             let is_meant = |name: &&String| {
                 let old = self.look.renamed_to(database, table, name);
                 old.as_deref() == Some(needed.name)
                     || look::in_another_spelling(needed.name, [name.as_str()]).is_some()
             };
-            if given.iter().any(|name| is_meant(&name)) {
+            let mut others = given.iter().filter(|name| *name != needed.name);
+            if others.any(|name| is_meant(&name)) {
                 continue;
             }
+            let is_open = in_some(needed.name).is_some_and(|one| !one.is_shown);
             let more = may_hold_more.then(|| reasons::MAY_HOLD_MORE.to_string());
+            let more = more.or_else(|| is_open.then(|| reasons::SOMETIMES.to_string()));
             if let Some(why) = needed.open.or(more) {
                 self.leave_open(Some(format!("{table}.{}", needed.name)), &why);
                 continue;

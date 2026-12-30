@@ -479,6 +479,7 @@ impl<'s> Pass<'_, 's> {
                     .collect(),
                 conflict: asked.conflict.into_iter().collect(),
                 sometimes: Vec::new(),
+                in_some: Vec::new(),
                 total: None,
                 perhaps: None,
                 instead_of: Vec::new(),

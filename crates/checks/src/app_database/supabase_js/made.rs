@@ -4,7 +4,7 @@
 //! row one that is not shown.
 
 use super::changes;
-use crate::client_server::syntax::module::{is_function, Binding};
+use crate::client_server::syntax::module::{is_function, Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
@@ -122,26 +122,44 @@ fn in_each(program: &Program<'_>, at: At, key: &str) -> Option<Vec<At>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// What a copy is made from.
+pub(super) struct Copied {
+    pub(super) of: Vec<At>,
+    /// Whether the code leaves out some of the names, and does not show which.
+    pub(super) by_name: bool,
+}
+
+impl Copied {
+    fn whole(of: Vec<At>) -> Self {
+        Copied { of, by_name: false }
+    }
+}
+
 /// What a call copies the names of: `structuredClone(row)`, `Object.assign({}, row, more)`,
 /// `Object.fromEntries(Object.entries(row).filter(...))`.
-pub(super) fn copied(program: &Program<'_>, call: At) -> Option<Vec<At>> {
+pub(super) fn copied(program: &Program<'_>, call: At) -> Option<Copied> {
     let module = program.module(call.file)?;
     let tree = &module.tree;
     let here = |node| At { node, ..call };
     let arguments = module.arguments(call.node);
     match tree.text(tree.child(call.node, "function")?) {
-        "structuredClone" => Some(vec![here(*arguments.first()?)]),
-        "Object.assign" => Some(arguments.into_iter().map(here).collect()),
+        "structuredClone" => Some(Copied::whole(vec![here(*arguments.first()?)])),
+        "Object.assign" => Some(Copied::whole(arguments.into_iter().map(here).collect())),
         "Object.fromEntries" => {
             let mut at = module.bare(*arguments.first()?);
+            let mut by_name = false;
             loop {
                 let function = tree.child(at, "function")?;
                 if tree.text(function) == "Object.entries" {
-                    return Some(vec![here(*module.arguments(at).first()?)]);
+                    let of = vec![here(*module.arguments(at).first()?)];
+                    return Some(Copied { of, by_name });
                 }
                 let method = tree.text(tree.child(function, "property")?);
                 let keeps = match method {
-                    "filter" => true,
+                    "filter" => {
+                        by_name |= asks_for_keys(module, *module.arguments(at).first()?);
+                        true
+                    }
                     // `.map(([key, value]) => [key, value ?? null])`
                     "map" => {
                         let each = tree.text(*module.arguments(at).first()?);
@@ -158,4 +176,31 @@ pub(super) fn copied(program: &Program<'_>, call: At) -> Option<Vec<At>> {
         }
         _ => None,
     }
+}
+
+/// Whether a filter of `[key, value]` pairs may look at the key.
+fn asks_for_keys(module: &Module<'_>, function: NodeId) -> bool {
+    let tree = &module.tree;
+    if !is_function(tree.kind(function)) {
+        return true;
+    }
+    let single = tree.child(function, "parameter");
+    let list = || tree.children(tree.child(function, "parameters")?).next();
+    let Some(first) = single.or_else(list) else {
+        return false;
+    };
+    let pair = tree.child(first, "pattern").unwrap_or(first);
+    if !tree.is(pair, "array_pattern") {
+        return !tree.is(pair, "identifier") || tree.text(function).contains("[0]");
+    }
+    // `([, value]) => value`
+    let is_left_out = tree
+        .text(pair)
+        .trim_start_matches('[')
+        .trim_start()
+        .starts_with(',');
+    let key = tree.children(pair).next().filter(|_| !is_left_out);
+    let Some(key) = key else { return false };
+    let (uses, _) = module.uses_of(tree.text(key), key, 1_000);
+    !tree.is(key, "identifier") || !uses.is_empty()
 }

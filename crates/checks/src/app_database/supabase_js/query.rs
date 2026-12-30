@@ -1,8 +1,8 @@
 //! The columns and the related tables of one query, put together from its calls.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use camerata_api_types::app_database::{Fields, Related};
+use camerata_api_types::app_database::{Fields, InSome, Related};
 
 use super::select::{self, Reached, Selected};
 
@@ -119,6 +119,8 @@ pub(super) struct Reading {
     writes: BTreeSet<String>,
     writes_more: bool,
     sometimes: BTreeSet<String>,
+    /// The names that some form of the row lacks, and whether that form is written out.
+    in_some: BTreeMap<String, bool>,
     adds_rows: bool,
     may_hold_more: bool,
     /// The columns of each `onConflict`.
@@ -158,6 +160,20 @@ impl Reading {
     /// Names that only some forms of the row have.
     pub(super) fn sometimes(&mut self, names: impl IntoIterator<Item = String>) {
         self.sometimes.extend(names);
+    }
+
+    pub(super) fn in_some<'n>(&mut self, names: impl Iterator<Item = (&'n String, bool)>) {
+        self.in_some
+            .extend(names.map(|(name, is_shown)| (name.clone(), is_shown)));
+    }
+
+    pub(super) fn not_in_each(&self) -> Vec<InSome> {
+        let all = self.in_some.iter();
+        all.map(|(name, is_shown)| InSome {
+            name: name.clone(),
+            is_shown: *is_shown,
+        })
+        .collect()
     }
 
     /// Take the columns that a call under a condition names. `false` when it names more than that.

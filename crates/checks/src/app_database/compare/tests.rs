@@ -11,6 +11,7 @@ mod conflict;
 mod correct_apps;
 mod extensions;
 mod filters;
+mod forms_of_a_row;
 mod function_rows;
 mod given;
 mod joins;

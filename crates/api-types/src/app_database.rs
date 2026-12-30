@@ -192,6 +192,9 @@ pub struct Query {
     /// queries too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sometimes: Vec<String>,
+    /// Names it writes that not every form of the row has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_some: Vec<InSome>,
     /// A name it selects that stands for the number of rows where no column has it, as `count`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
@@ -201,6 +204,14 @@ pub struct Query {
     /// Set when the code writes the query as SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<SqlGoes>,
+}
+
+/// A name that some forms of a row have and others do not: `isNew ? { id, note } : { id }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InSome {
+    pub name: String,
+    /// A form that the code writes out goes to the database without it.
+    pub is_shown: bool,
 }
 
 /// A name in a query that does not say of which of its tables it is a column.

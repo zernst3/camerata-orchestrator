@@ -11,7 +11,8 @@ use crate::client_server::syntax::tree::NodeId;
 /// The names and the rows that something got after it was made.
 #[derive(Debug, Default)]
 pub(super) struct Changes {
-    pub(super) names: Vec<String>,
+    /// Each with whether every row has it then.
+    pub(super) names: Vec<(String, bool)>,
     /// The rows that the code puts into a list: `rows.push({ id })`.
     pub(super) rows: Vec<NodeId>,
 }
@@ -72,6 +73,9 @@ fn has_run(module: &Module<'_>, one: NodeId, at: NodeId, made: Option<NodeId>) -
             return Before::Never;
         }
     }
+    if leaves_before(module, &ones[..shared], &ones[shared..], again) {
+        return Before::Never;
+    }
     let is_first = tree.span(one).0 < tree.span(at).0 && shared > 0 && other > 0;
     if !is_first {
         return match again || in_another || later {
@@ -79,21 +83,93 @@ fn has_run(module: &Module<'_>, one: NodeId, at: NodeId, made: Option<NodeId>) -
             false => Before::Never,
         };
     }
-    // Between the two nothing decides whether `one` runs.
-    let is_sure = ones[1..shared.max(1)].iter().all(|node| {
+    match is_plain(module, &ones[1..shared.max(1)]) {
+        true => Before::Always,
+        false => Before::Perhaps,
+    }
+}
+
+/// Whether nothing in these nodes decides whether the first one runs.
+fn is_plain(module: &Module<'_>, nodes: &[NodeId]) -> bool {
+    nodes.iter().all(|node| {
         matches!(
-            tree.kind(*node),
+            module.tree.kind(*node),
             "expression_statement"
                 | "lexical_declaration"
                 | "variable_declaration"
                 | "variable_declarator"
                 | "assignment_expression"
+                | "augmented_assignment_expression"
                 | "parenthesized_expression"
         )
-    });
-    match is_sure {
-        true => Before::Always,
-        false => Before::Perhaps,
+    })
+}
+
+/// Whether the code at the first of `inside` always leaves before it reaches what stands behind the
+/// blocks around it: `if (x) { row.note = note; return row; }`. `around` holds both places.
+fn leaves_before(module: &Module<'_>, inside: &[NodeId], around: &[NodeId], again: bool) -> bool {
+    let tree = &module.tree;
+    let is_loop = |kind: &str| {
+        matches!(
+            kind,
+            "for_statement" | "for_in_statement" | "while_statement" | "do_statement"
+        )
+    };
+    let has_a_finally = around
+        .first()
+        .is_some_and(|node| tree.is(*node, "try_statement"));
+    for (at, node) in inside.iter().enumerate() {
+        let kind = tree.kind(*node);
+        if is_function(kind) || kind == "try_statement" || has_a_finally {
+            return false;
+        }
+        if kind != "statement_block" {
+            continue;
+        }
+        let Some(last) = tree.children(*node).last() else {
+            continue;
+        };
+        let behind = &inside[at + 1..];
+        let leaves = match tree.kind(last) {
+            "return_statement" => true,
+            "throw_statement" => !behind.iter().any(|n| tree.is(*n, "try_statement")),
+            "continue_statement" => !again && !behind.iter().any(|node| is_loop(tree.kind(*node))),
+            "break_statement" => {
+                let mut stops = behind.iter().map(|node| tree.kind(*node));
+                !again && !stops.any(|kind| is_loop(kind) || kind == "switch_statement")
+            }
+            _ => false,
+        };
+        if leaves {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a statement gives the name a value whatever happens, or leaves: an assignment, an `if`
+/// with both its sides.
+fn gives(module: &Module<'_>, statement: NodeId, given: &[NodeId], deep: usize) -> bool {
+    let tree = &module.tree;
+    let Some(deep) = deep.checked_sub(1) else {
+        return false;
+    };
+    match tree.kind(statement) {
+        "expression_statement" => {
+            let first = tree.children(statement).next();
+            first.is_some_and(|first| given.contains(&first))
+        }
+        "statement_block" | "else_clause" => {
+            let mut all = tree.children(statement);
+            all.any(|one| gives(module, one, given, deep))
+        }
+        "if_statement" => {
+            let sides = ["consequence", "alternative"].map(|side| tree.child(statement, side));
+            let mut sides = sides.into_iter();
+            sides.all(|side| side.is_some_and(|side| gives(module, side, given, deep)))
+        }
+        "return_statement" | "throw_statement" => true,
+        _ => false,
     }
 }
 
@@ -104,6 +180,8 @@ pub(super) struct Values {
     pub(super) all: Vec<NodeId>,
     /// The place of the last value that replaces every one before it.
     since: Option<NodeId>,
+    /// Whether nothing beside the values themselves decides which of them gets there.
+    pub(super) is_each: bool,
 }
 
 /// `let row = {}; if (isNew) row = { id };`. `None` for a name that has one value.
@@ -122,7 +200,40 @@ pub(super) fn values(module: &Module<'_>, name: NodeId) -> Option<Values> {
         found.all.push(value);
     }
     let mut last = 0;
+    let is_given = |place: &&NodeId| tree.is(tree.parent(**place), "assignment_expression");
+    let given: Vec<NodeId> = places
+        .iter()
+        .filter(is_given)
+        .map(|p| tree.parent(*p))
+        .collect();
+    // An `if` with a value in each of its sides.
+    let choice = given.iter().filter_map(|one| {
+        let mut at = *one;
+        let mut last = None;
+        while tree.parent(at) != at {
+            at = tree.parent(at);
+            if is_function(tree.kind(at)) || tree.holds(at, name) {
+                break;
+            }
+            if tree.is(at, "if_statement") && gives(module, at, &given, DEEPEST) {
+                last = Some(at);
+            }
+        }
+        last.filter(|at| has_run(module, *at, name, Some(declared)) == Before::Always)
+    });
+    let choice = choice.max_by_key(|at| tree.span(*at).0);
+    if let Some(choice) = choice {
+        found.all.clear();
+        found.since = Some(choice);
+        last = tree.span(choice).0;
+    }
+    found.is_each = !may_leave(module, declared, name);
     for place in places {
+        // `({ note, ...row } = row)`
+        if is_in_a_pattern(module, *place) {
+            found.all.clear();
+            return Some(found);
+        }
         let up = tree.parent(*place);
         if tree.field(*place) != "left" {
             continue;
@@ -132,6 +243,9 @@ pub(super) fn values(module: &Module<'_>, name: NodeId) -> Option<Values> {
                 let Some(value) = tree.child(up, "right") else {
                     continue;
                 };
+                if tree.span(up).1 <= last {
+                    continue;
+                }
                 // The new value is read before the name has it.
                 let is_in_it = tree.holds(up, name);
                 match has_run(module, up, name, Some(declared)) {
@@ -154,12 +268,51 @@ pub(super) fn values(module: &Module<'_>, name: NodeId) -> Option<Values> {
     Some(found)
 }
 
+/// How deep one `else if` stands in another.
+const DEEPEST: usize = 50;
+
+/// Whether the name gets its value out of an object or a list: `({ note, ...row } = row)`.
+fn is_in_a_pattern(module: &Module<'_>, place: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut at = place;
+    loop {
+        let up = tree.parent(at);
+        let is_pattern = matches!(
+            tree.kind(up),
+            "object_pattern" | "array_pattern" | "rest_pattern" | "pair_pattern"
+        );
+        if !is_pattern {
+            return at != place && tree.is(up, "assignment_expression") && tree.field(at) == "left";
+        }
+        at = up;
+    }
+}
+
+/// Whether the code may leave between two places of one block: `if (!row) return;`.
+fn may_leave(module: &Module<'_>, first: NodeId, last: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut block = first;
+    while tree.parent(block) != block && !tree.holds(block, last) {
+        block = tree.parent(block);
+    }
+    let (from, to) = (tree.span(first).1, tree.span(last).0);
+    let between = tree
+        .children(block)
+        .filter(|one| tree.span(*one).0 >= from && tree.span(*one).1 <= to);
+    let mut ifs = between.filter(|one| tree.is(*one, "if_statement"));
+    ifs.any(|one| {
+        let mut inside = tree.subtree(one);
+        inside.any(|n| matches!(tree.kind(n), "return_statement" | "throw_statement"))
+    })
+}
+
 /// What the code did with the row or the list behind the name at `name`. `None` when something else
-/// may have changed what is in it.
+/// may have changed what is in it. `until`: where the query gets it, when that is behind `name`.
 pub(super) fn of_name(
     module: &Module<'_>,
     name: NodeId,
     values: Option<&Values>,
+    until: Option<NodeId>,
 ) -> Option<Changes> {
     let tree = &module.tree;
     let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
@@ -172,11 +325,26 @@ pub(super) fn of_name(
             tree.span(*one).0 < tree.span(since).1
                 && has_run(module, since, *one, declared) == Before::Never
         });
-        !is_old && has_run(module, *one, name, declared) != Before::Never
+        !is_old
     });
     let uses: Vec<NodeId> = uses.collect();
     let mut found = Changes::default();
-    changed(module, &uses, &mut found, 0)?;
+    let when = |one: NodeId| {
+        let before = has_run(module, one, name, declared);
+        let Some(until) = until.filter(|_| before != Before::Always) else {
+            return before;
+        };
+        // It goes on changing in the list that holds it.
+        match has_run(module, one, until, declared) {
+            Before::Never => before,
+            Before::Always => Before::Always,
+            Before::Perhaps => match is_beside(module, one, name) {
+                true => Before::Always,
+                false => Before::Perhaps,
+            },
+        }
+    };
+    changed(module, &uses, &mut found, 0, &when)?;
     all.then_some(found)
 }
 
@@ -206,8 +374,24 @@ pub(super) fn of_field(module: &Module<'_>, member: NodeId) -> Option<Changes> {
             own.push(up);
         }
     }
-    changed(module, &own, &mut found, 0)?;
+    let when = |one: NodeId| has_run(module, one, member, None);
+    changed(module, &own, &mut found, 0, &when)?;
     all.then_some(found)
+}
+
+/// Whether the code at `one` runs after `first`, whatever happens.
+fn is_beside(module: &Module<'_>, one: NodeId, first: NodeId) -> bool {
+    let tree = &module.tree;
+    if tree.span(one).0 < tree.span(first).1 {
+        return false;
+    }
+    let mut on_the_way = Vec::new();
+    let mut at = tree.parent(one);
+    while tree.parent(at) != at && !tree.holds(at, first) {
+        on_the_way.push(at);
+        at = tree.parent(at);
+    }
+    is_plain(module, &on_the_way)
 }
 
 /// Whether the code puts something into the list behind a name, or takes something out of it.
@@ -248,14 +432,24 @@ pub(super) fn is_given_anew(module: &Module<'_>, name: NodeId) -> bool {
 /// Whether a function that gets each row of a list leaves it as it is.
 pub(super) fn leaves_each(module: &Module<'_>, function: NodeId) -> bool {
     let mut found = Changes::default();
-    each(module, function, &mut found, 0).is_some() && found.names.is_empty()
+    let when = |_: NodeId| Before::Perhaps;
+    each(module, function, &mut found, 0, &when).is_some() && found.names.is_empty()
 }
 
 /// How many lists in lists and callbacks are looked through.
 const MAX_DEEP: usize = 3;
 
+/// When the code at a place runs, seen from the query.
+type When<'a> = &'a dyn Fn(NodeId) -> Before;
+
 /// `uses` are places of one value.
-fn changed(module: &Module<'_>, uses: &[NodeId], found: &mut Changes, deep: usize) -> Option<()> {
+fn changed(
+    module: &Module<'_>,
+    uses: &[NodeId],
+    found: &mut Changes,
+    deep: usize,
+    when: When<'_>,
+) -> Option<()> {
     let tree = &module.tree;
     if deep > MAX_DEEP {
         return None;
@@ -263,7 +457,19 @@ fn changed(module: &Module<'_>, uses: &[NodeId], found: &mut Changes, deep: usiz
     for one in uses {
         let one = *one;
         let parent = tree.parent(one);
+        if when(one) == Before::Never {
+            continue;
+        }
         match tree.kind(parent) {
+            // `const same = row`
+            "variable_declarator" if tree.field(one) == "value" => {
+                let name = tree.child(parent, "name")?;
+                if tree.is(name, "identifier") {
+                    let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
+                    changed(module, &uses, found, deep + 1, when)?;
+                    all.then_some(())?;
+                }
+            }
             "member_expression" if tree.field(one) == "object" => {
                 let key = tree.text(tree.child(parent, "property")?);
                 let around = tree.parent(parent);
@@ -274,7 +480,7 @@ fn changed(module: &Module<'_>, uses: &[NodeId], found: &mut Changes, deep: usiz
                 }
                 if is_called && matches!(key, "forEach" | "filter" | "map" | "some" | "every") {
                     let callback = module.arguments(around).into_iter().next();
-                    each(module, callback?, found, deep)?;
+                    each(module, callback?, found, deep, when)?;
                     continue;
                 }
                 let changes_a_list = matches!(
@@ -284,8 +490,14 @@ fn changed(module: &Module<'_>, uses: &[NodeId], found: &mut Changes, deep: usiz
                 if changes_a_list || is_taken_away(module, parent) {
                     return None;
                 }
-                if tree.is(around, "assignment_expression") && tree.field(parent) == "left" {
-                    found.names.push(key.to_string());
+                // `row.kind = kind`, `row.kind ??= kind`
+                let is_given = matches!(
+                    tree.kind(around),
+                    "assignment_expression" | "augmented_assignment_expression"
+                );
+                if is_given && tree.field(parent) == "left" {
+                    let is_sure = when(around) == Before::Always;
+                    found.names.push((key.to_string(), is_sure));
                 }
             }
             // The query itself, or code that gets the object and is not read here.
@@ -316,7 +528,8 @@ fn changed(module: &Module<'_>, uses: &[NodeId], found: &mut Changes, deep: usiz
                 let item = tree.child(parent, "left")?;
                 if tree.is(item, "identifier") {
                     let (uses, all) = module.uses_of(tree.text(item), item, MAX_USES);
-                    changed(module, &uses, found, deep + 1)?;
+                    let inside = |one: NodeId| within(module, one, parent, when(parent));
+                    changed(module, &uses, found, deep + 1, &inside)?;
                     all.then_some(())?;
                 }
             }
@@ -325,7 +538,11 @@ fn changed(module: &Module<'_>, uses: &[NodeId], found: &mut Changes, deep: usiz
                 if tree.field(one) == "object"
                     && tree.is(tree.parent(parent), "member_expression") =>
             {
-                changed(module, &[parent], found, deep + 1)?;
+                let one_of_them = |one: NodeId| match when(one) {
+                    Before::Never => Before::Never,
+                    _ => Before::Perhaps,
+                };
+                changed(module, &[parent], found, deep + 1, &one_of_them)?;
             }
             // `row[key]` is only read, and `row[key] = null` changes a name that it has.
             "subscript_expression"
@@ -345,7 +562,13 @@ fn is_taken_away(module: &Module<'_>, member: NodeId) -> bool {
 }
 
 /// What a callback does with each row that it gets first.
-fn each(module: &Module<'_>, function: NodeId, found: &mut Changes, deep: usize) -> Option<()> {
+fn each(
+    module: &Module<'_>,
+    function: NodeId,
+    found: &mut Changes,
+    deep: usize,
+    when: When<'_>,
+) -> Option<()> {
     let tree = &module.tree;
     if !is_function(tree.kind(function)) {
         // `rows.filter(Boolean)`, `rows.forEach(clean)`
@@ -361,8 +584,32 @@ fn each(module: &Module<'_>, function: NodeId, found: &mut Changes, deep: usize)
         return Some(());
     }
     let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
-    changed(module, &uses, found, deep + 1)?;
+    // The call that gets the function decides whether it runs.
+    let call = tree.parent(tree.parent(function));
+    let inside = |one: NodeId| within(module, one, function, when(call));
+    changed(module, &uses, found, deep + 1, &inside)?;
     all.then_some(())
+}
+
+/// When the code at `one` runs in a loop or a function on each row that runs `then`.
+fn within(module: &Module<'_>, one: NodeId, around: NodeId, then: Before) -> Before {
+    let tree = &module.tree;
+    if then != Before::Always {
+        return then;
+    }
+    let mut at = tree.parent(one);
+    while at != around && tree.parent(at) != at {
+        let is_body = tree.is(at, "statement_block") && tree.parent(at) == around;
+        let may_leave = is_body && {
+            let mut all = tree.children(at).take_while(|n| !tree.holds(*n, one));
+            all.any(|n| tree.is(n, "if_statement"))
+        };
+        if may_leave || !(is_body || is_plain(module, &[at])) {
+            return Before::Perhaps;
+        }
+        at = tree.parent(at);
+    }
+    Before::Always
 }
 
 /// Whether `row[key]` gives the row no name that it does not have: it is read, or the key is one of
