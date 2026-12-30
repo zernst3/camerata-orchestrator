@@ -664,3 +664,61 @@ needed column that isn't; `rank` is a column like any other.
    `note`, and more than one sign says that the database has it". Both halves are wrong: a file made it,
    and a later one took it away. That is a certain fault (cause 4 again: the first
    `create table` is read as a sign).
+
+## An eighth short look, at `9ffd4e18dfa6c27ce4966e1ebff3884f27d8e5ad`
+
+No marker yet, so no verdict. **This is the biggest step so far, and every number got better.**
+
+| | `f2e00942f` | `9ffd4e18d` |
+|---|---|---|
+| Planted faults, four sets | 106 | 106 |
+| Reported for certain | 88 | **92** |
+| Can't tell | 18 | 14 |
+| Passed over | 0 | 0 |
+| Correct look-alikes reported | 0 of 63 | 0 of 63 |
+| Can't tell on the 16 unchanged apps | 34 (2.1 per app) | **25 (1.6 per app)** |
+| Places not read on them and on the time and coverage apps | 45 | 45 |
+
+**Mended, checked with my own forms:** both crashes; the signs that rested on any word of a statement
+(all eleven forms); the orders of `psql`, `rename table`, `\i`, `\gexec`; a script that lost all its
+faults with the excused one; a table dropped and made anew; one row used for two tables; what is set
+after the query, in the other branch, in a loop, on `result.row`, in a list that is filled later.
+
+**On the nine newer apps:** 119 can't tell. One of them has 3,352 queries and 89 of the open points
+(under 3 for 100 queries), the other eight have 30, or 3.8 per app. So the third point holds on the first
+16 apps and not yet on the newer ones.
+
+### Must be fixed: passed over without a word
+
+1. **A needed column that only some forms of a row leave out is not mentioned at all.** All of these give
+   neither a report nor a "can't tell": `insert(x ? { kind } : { note })`, `if (x) row = { kind }; else row =
+   { note }`, a row replaced inside an `if`, and two rows pushed into a list of which one lacks it. Where
+   every form is written out, the insert fails for certain in the one that lacks the column. Where the
+   column is set under an `if` (`if (x) row.kind = k`), "can't tell" is the true answer.
+2. **A wrong column in one of two values of a name went from certain to "can't tell".** `if (x) row = {
+   kind, nope } else row = { kind }`: both forms are shown and both reach the query, so `nope` is a certain
+   fault, as it still is for `if (x) row.nope = 1`.
+
+### Must be fixed: false reports
+
+3. **A branch that leaves the function still counts.** `if (x) { row.nope = 1; return row; } await
+   insert(row)` reports `nope`; the same with `throw`. What is set in a block that always ends in
+   `return`, `throw`, `continue` or `break` never reaches the code behind it.
+4. **A row that has a second name.** `const same = row; same.kind = k`, and new in this step: `rows.push(row);
+   row.kind = k; insert(rows)` say that `kind` is left out. The row in the list is the same object.
+5. **`row.kind ??= k` and `||=`** are not read as giving the column.
+6. **Names taken out by a filter.** `Object.fromEntries(Object.entries(all).filter(([k]) => k !== "nope"))`,
+   or with a list of the allowed names, keeps all names in the check. New in this step where the row
+   replaces itself. If the callback looks at the key, the names are not known.
+7. **`({ nope, ...row } = row)`**: taking a name out without a declaration was "can't tell", now `nope` is
+   reported.
+
+### What would win the most on the newer apps
+
+- **A client that a web framework carries along:** `c.set("db", client)` in a middleware, `c.var.db` or
+  `c.get("db")` in the routes. Most of the 272 places that are not read in the largest app come from
+  this. It is a common way to do it, and the type of the variables is written in the code.
+- **A row that comes out of a schema:** `const body = await readJson(c, z.object({ ... }))`, then
+  `update(body)`. The schema is written there and gives the names.
+- **A filter put together as text for `.or()`**, and a query that goes on in `if` steps.
+- A client under a type of the app's own that is only an interface with `from`.

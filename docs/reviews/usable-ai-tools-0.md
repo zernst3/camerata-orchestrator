@@ -440,3 +440,19 @@ correct ones stay quiet. The report names the right line.
 changed after it was made, and the four rename steps. Most of the way to 80 of 100 is in the 29 "can't tell". On the unchanged apps, three causes make 67 of
 the 103 points: the registry that is run in another file (32), the small shared helper that is taken for code that runs for every name (18), and the list
 that is worked through later (17). **These three would help more than any further form of a schema.**
+
+## A short look at `14095f8c49cb13a52034bb670b17a93e8c91fe50`
+
+No marker yet, so no verdict. The step does what it says: the five forms of a renamed field that went by
+a list or a function nobody shows, reported falsely before, are "can't tell" now, with the true reason.
+Nothing is lost by it: the three sets are the same as before (28 of 60 for certain, 29 can't tell, 2
+passed over, 0 of 38 look-alikes), and so are the unchanged apps (142 agree, 103 can't tell, 6.9 per app)
+and the stored data (155 agree, 0 can't tell).
+
+The must-fixes of the last look are still open: a check whose refusal is survived counts as a refusal
+(`safeParse` with a fallback or only a warning, `try` and `catch`, `.catch()`), and a `BeforeValidator`
+that is imported under another name.
+
+**The way to the third point is still long, and it doesn't lead over single forms.** Of the 103 open points, 67 come from
+three causes: the list of tools is run in another file (32), a helper that several tools share (18), and a
+list that is worked through later (17). Please take these next; each further rare form wins one or two.
