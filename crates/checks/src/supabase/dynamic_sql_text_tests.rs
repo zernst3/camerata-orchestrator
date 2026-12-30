@@ -517,6 +517,14 @@ fn a_query_sets_a_variable_like_an_assignment() {
         ("begin select format('select %L, x', c) || p into v from jobs where a = c; execute v; end;", JOINED),
         ("begin v := p; insert into jobs values (1); execute v; end;", "caller"),
         ("begin v := p; if c = 'x' then select body into v from jobs; end if; execute v; end;", "caller"),
+        // A value out of a fixed list, and one that comes to the list too late.
+        ("begin if p not in ('a', 'b') then raise exception 'no'; end if; v := p; execute v; end;", "a parameter"),
+        ("begin if p not in ('a', 'b') then raise exception 'no'; end if; select p into v; execute v; end;", "a parameter"),
+        ("begin if p not in ('a', 'b') then raise exception 'no'; end if; select p into v from jobs; execute v; end;", "nothing"),
+        ("begin select p into v; if p not in ('a', 'b') then p := 'a'; end if; execute v; end;", "caller"),
+        ("begin select 'select ' || p into v; if p not in ('a', 'b') then p := 'a'; end if; execute v; end;", JOINED),
+        ("begin select 'select ' || quote_literal(p) into v; execute v; end;", "nothing"),
+        ("begin select 'select ' || quote_literal(p) into w; v := w || c; execute v; end;", JOINED),
         // The query is the last to set it.
         ("begin v := p; select body into v from jobs; execute v; end;", "nothing"),
         ("begin v := p; select body, 1 into v, w from jobs; execute v; end;", "nothing"),
@@ -651,6 +659,8 @@ fn a_start_value_in_the_declaration_counts() {
         assert_eq!(row(declared, body), says, "{declared} {body}");
     }
     let checked = format!("{list} v := 'select ' || p; execute v;");
+    assert_eq!(row("v text;", &checked), "held");
+    let checked = format!("{list} select 'select ' || p into v; execute v;");
     assert_eq!(row("v text;", &checked), "held");
     let checked = format!("{list} execute coalesce('select ' || p, 'select 1');");
     assert_eq!(row("v text;", &checked), "held");

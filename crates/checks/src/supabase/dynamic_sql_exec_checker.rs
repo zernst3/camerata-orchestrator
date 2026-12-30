@@ -540,7 +540,8 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
     };
     let value_of = |name: &str, expr: &str, values: &LastValues| {
         let passed = held(expr, values);
-        let sent = names.is_caller_sql(expr) || passed == Some(Held::Sent);
+        let sent = (names.is_caller_sql(expr) || passed == Some(Held::Sent))
+            && !matches!(names.origin(expr), Origin::Fixed(_));
         if sent && names.may_be_sent(name) {
             return Some(Held::Sent);
         }

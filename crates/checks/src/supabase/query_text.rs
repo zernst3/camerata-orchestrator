@@ -762,9 +762,20 @@ pub(super) fn assignments(body: &str) -> (Assignments, Declared) {
                 ),
                 _ => continue,
             };
+            // `select a || b into v` without a table is an assignment.
+            let query = &statement[words.get(first).map_or(0, |(at, _)| *at)..];
+            let assigned = if word == "into" && !has_word(query, "from") {
+                filled_by(query)
+            } else {
+                Vec::new()
+            };
             for name in filled_names(targets).0 {
-                let filled = Value::FilledBy(source.to_string());
-                found.entry(name).or_default().push(filled);
+                let value = assigned.iter().find(|(target, _)| *target == name);
+                let value = value.and_then(|(_, value)| *value).map_or_else(
+                    || Value::FilledBy(source.to_string()),
+                    |value| Value::Is(value.to_string()),
+                );
+                found.entry(name).or_default().push(value);
             }
         }
     }

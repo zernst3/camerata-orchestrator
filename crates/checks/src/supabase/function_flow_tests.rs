@@ -559,6 +559,19 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (format!("begin {WIPE} {REFUSE} return; end;"), "quiet"),
         (format!("begin {WIPE} if p_name = 'x' then return; elsif auth.uid() is null then raise exception 'no'; end if; end;"), "caller named"),
         (format!("begin {WIPE} if p_name = 'x' then null; end if; if auth.uid() is null then raise exception 'no'; else return; end if; end;"), "quiet"),
+        // What a handler inside the branch raises is no answer to the question.
+        (format!("begin if auth.uid() is null then begin perform 1; exception when others then raise; end; end if; {WIPE} end;"), "caller named"),
+        (format!("begin if auth.uid() is null then begin perform 1; exception when others then return; end; end if; {WIPE} end;"), "caller named"),
+        // The handler takes back what its own block wrote, and nothing from before.
+        (format!("begin {WIPE} begin {REFUSE} exception when others then return; end; end;"), "caller named"),
+        (format!("begin {WIPE} begin {REFUSE} exception when others then raise; end; end;"), "quiet"),
+        (caught("if auth.uid() is null then raise exception 'no'; elsif p_name = 'x' then raise insufficient_privilege; end if;", "raise_exception then null;"), "caller named"),
+        // An error ahead of the check that the handler swallows goes past it.
+        (caught("if p_name = 'x' then raise exception 'no'; end if; if auth.uid() is null then raise exception 'no' using errcode = '42501'; end if;", "raise_exception then null;"), "caller named"),
+        (caught("if p_name = 'x' then raise notice 'no'; end if; if auth.uid() is null then raise exception 'no' using errcode = '42501'; end if;", "raise_exception then null;"), "quiet"),
+        (caught("if auth.uid() is null then raise exception 'no' using errcode = '42501'; end if; if p_name = 'x' then raise exception 'no'; end if;", "raise_exception then null;"), "quiet"),
+        (caught("if auth.uid() is null then raise exception 'no' using errcode = 'P0403'; end if;", "sqlstate 'P0403' then null;"), "caller named"),
+        (caught("if auth.uid() is null then raise exception 'no' using errcode = 'P0403'; end if;", "raise_exception then null;"), "quiet"),
         // A handler that raises or returns on a condition, or for another error.
         (caught(REFUSE, "others then if p_name = 'x' then raise; end if;"), "caller named"),
         (caught(REFUSE, "others then if p_name = 'x' then return; end if;"), "caller named"),

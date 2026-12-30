@@ -165,11 +165,15 @@ impl<'a> Flow<'a> {
         let raises = self.raises(&rest);
         let swallowed = self.handled.iter().any(|block| {
             let inside = block.body.contains(&from) && !block.body.contains(&act);
-            let raise = &self.text[rest.clone()];
-            let caught = block.cases.iter().find(|one| one.fits(raise));
-            inside
-                && caught
-                    .is_some_and(|one| !one.raises && (!one.ends || block.handler.contains(&act)))
+            let goes_on = |raise: &str| {
+                let caught = block.cases.iter().find(|one| one.fits(raise));
+                caught.is_some_and(|one| {
+                    !one.raises
+                        && (!one.ends || act < block.body.start || block.handler.contains(&act))
+                })
+            };
+            // An error of another kind ahead of the question goes past it too.
+            inside && self.errors_in(block.body.start..rest.end).any(goes_on)
         });
         // An error takes back what was written before it, unless the function was over already.
         let over = act < one.whole.start && {
@@ -193,6 +197,17 @@ impl<'a> Flow<'a> {
             && self
                 .around(one)
                 .all(|other| other.hold_together(start, act))
+    }
+
+    /// Every `raise` in `part` that is an error.
+    fn errors_in(&self, part: Range<usize>) -> impl Iterator<Item = &str> {
+        let code = &self.code[part.clone()];
+        find_marks(code, "raise").filter_map(move |at| {
+            let level = code[at + "raise".len()..].split_whitespace().next();
+            let length = code[at..].find(';').unwrap_or(code.len() - at);
+            let raise = part.start + at..part.start + at + length;
+            (!level.is_some_and(|level| MESSAGES.contains(&level))).then(|| &self.text[raise])
+        })
     }
 
     /// Every `if` and `case` that holds `one`.
@@ -481,7 +496,11 @@ impl<'a> Flow<'a> {
                 .branched
                 .iter()
                 .any(|other| other.whole.start > part.start && other.whole.contains(&place));
-            !inner && !next.is_some_and(|next| but.contains(&next))
+            // A handler runs only after an error.
+            let handled = self.handled.iter().any(|block| {
+                block.handler.contains(&place) && !block.handler.contains(&part.start)
+            });
+            !inner && !handled && !next.is_some_and(|next| but.contains(&next))
         })
     }
 
