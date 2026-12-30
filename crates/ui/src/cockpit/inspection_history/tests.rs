@@ -115,6 +115,17 @@ async fn the_list_shows_every_inspection_with_its_count_and_why_one_cannot_be_op
         html.contains("nothing to open"),
         "the run with no findings says why: {html}"
     );
+    // "Open" is off on that row, and on no other.
+    let off = |id: &str| {
+        let row = html.split(&format!("data-inspection=\"{id}\"")).nth(1);
+        let button = row.and_then(|row| row.split("<button").nth(1));
+        let tag = button
+            .and_then(|b| b.split('>').next())
+            .expect("its button");
+        tag.contains("disabled")
+    };
+    assert!(off("run-1"), "{html}");
+    assert!(!off("insp-3") && !off("insp-2"), "{html}");
     // Newest first: the order the server sent.
     let at = |needle: &str| html.find(needle).unwrap_or(usize::MAX);
     assert!(

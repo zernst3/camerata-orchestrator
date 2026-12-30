@@ -1,8 +1,12 @@
 # Missing tests in the newer code
 
-What landed since December 22 (`1ea24c73f` to `436a2a49b`) and no test held. Without the comparisons in
-`crates/checks` (`client_server`, `app_database`, `tool_ends`, `message_ends`, `setting_ends`, `schedule_ends`,
-`stored_ends`), which another session has.
+**This page speaks only of the parts that it names.** They are a part of what landed since December 22 (`1ea24c73f` to
+`436a2a49b`): the list of the brief, in its order. In the rest I looked for nothing, so nothing here says that it is held.
+"Not looked at" below names it.
+
+Looked at: in `checks` `text_fit` and `extract`; `secrets`; in `server` `two_ends`, `xlsx_export`, `report_export`,
+`scan_ledger`, `dep_audit` and `feature_gate`; in `ui` the buttons that landed and 29 files of the
+cockpit (in `scan`, `tree`, and the Engine Check, the history of inspections, the export words and the review shell).
 
 **How the gaps were found.** A small tool outside the repository put a switch at each condition, comparison, number
 and statement on the changed lines, so that one build holds every change. For each I noted which tests reach it, turned
@@ -113,6 +117,35 @@ And in the code behind the screens, no test noticed when
 - the business reason of a group was written where the technical one was edited (no test had ever pressed that Commit);
 - a refused "now" or "later" on a row of tech debt was not said.
 
+## Not looked at
+
+These have newer code too, and I did not try one change in it, beside the few of the first review (below). The brief did
+not name them. **Whether a test would notice a mistake there is not known.** The first review tried 19 changes in some of
+them, and 5 went unnoticed; so gaps like those on this page are to be expected.
+
+- `checks`: `supabase`, `firebase`, `ai_app`, `query_grammar_injection_checker`, `weak_randomness_checker`,
+  `one_import_path_checker`, `dead_code_checker`, `clone_rules`, `needless_complexity_checker`, `shared_constant_checker`,
+  `state_shape_checker`, `resource_lifecycle_checker`, `effect_cleanup_checker`, `handler_no_db_checker`,
+  `import_boundary_checker`, `strict_layering_call_checker`, `ai_reviewer_injection_checker`, `react_hooks_lint_checker`,
+  `system_map`, `ui_dates`, `integration`, `database_calls` and the shared parts (`ends_*`, `arch_*`).
+- `checks`, with another session: `client_server`, `app_database`, `tool_ends`, `message_ends`, `setting_ends`,
+  `schedule_ends`, `stored_ends`.
+- `server`, what decides or changes a row: `ai_audit` (with `agent_finder`), `app_server` and `app_database` (only as
+  callers of `two_ends`), `onboard`, `reinspection`, `rule_fit`, `conventions`, `scan_tools`, `runtime_audit`, `vuln_intel`,
+  `reconcile`, `decisions`, `edits`, `suppression`, `severity_bounds`, `possible_false_positive`, `possible_duplicate`,
+  `junk_finding`, `engine_check`, `engine_discard`, `consensus`, `dep_upgrade_groups`, `tool_row_groups`.
+- `server`, what a client reads or what stops a package: `release_gate`, `export_recheck`, `client_wording`, `client_text`,
+  `heading_rule`, `rated_text`, `integrity_gate`, `enforcement_ledger`, `remediation`, `files_in_notes`.
+- `server`, the rest: `client_source`, `add_by_url`, `run_store`, `run_import`, `run_plan`, `review_tree`, `review_view`,
+  `scan_cache`, `scan_mirror`, `inspections`, `routes`, `cost_cap` and every other module that no list here names.
+- `ui`, beside the buttons: everything outside the cockpit. In the cockpit `rules`, `uow`, `viewer`, `stack`, `queue`,
+  `site_detail`, `table`, `palette`, `runs`, `live_run`, `export_gate`, `decision_cards`, `remediation`, the settings, the
+  list of projects and the smaller screens; in `scan` the rescan, the figures of cost, the choice of repositories and the
+  panels before a start.
+- Whole crates: `ui-core`, `api-types`, `cli` (with `prove_rule` and `run_compare`), `rules`, `llm`.
+
+In this order I would go on: `supabase`, then what stops a package, then `ui-core`.
+
 ## Still open
 
 - **Checked readers.** About a third of the changes in `text_fit` and `extract` that no test noticed, and of those in
@@ -150,6 +183,20 @@ Of the click-throughs, on the finished branch: the crash and the resume, the ins
 fix tier. All pass. The others ran only in my special build (with switches for the changes): all passed there but one that
 needs a folder root cannot open. Not run for real: Semgrep's live tests (it is not on this machine) and everything with a
 model.
+
+## After the first review
+
+- **The page** now says what was not looked at.
+- **A getter behind a regular expression, one spelling further.** With `get 'a'()`, `get ['a']()` or `'a'()` the row was
+  still taken for a search and dropped. Any name that is a text or is worked out now leaves the row, as for a pair.
+- **Seven changes that the review found unnoticed** are held now, each tried again: the rights of a project's own role on a
+  table without Row Level Security (a critical fault became a question), "the body of that one shows none" about a function
+  that no file defines, a second condition beside a check, a runtime row without its rule in the ledger, "problem 3" within
+  a quoted text, "Open" on an inspection that cannot be opened, and a second start of an inspection while the first one is
+  sent.
+- **Left as it was:** the three further readings of the table after an answer (`scan/decision_desk`, `scan/queue_reread`), as
+  said under "Still open", and the tests that find a button by its number. A new button before those makes them fail, not
+  pass; the few buttons without a mark could get one when somebody changes that screen.
 
 ## For the owner
 

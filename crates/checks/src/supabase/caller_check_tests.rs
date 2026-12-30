@@ -173,6 +173,31 @@ fn a_call_to_a_function_that_asks_for_the_caller_is_no_check_by_itself() {
     assert_eq!(read(read_body), "defect");
 }
 
+/// The reviewer is told that a check shows nothing only when its text was read.
+#[test]
+fn a_check_that_no_file_defines_is_not_called_empty() {
+    let body = "begin if not is_owner(p_id) then raise exception 'no'; end if; \
+        delete from invoices where id = p_id; end;";
+    let empty = "create function public.is_owner(p_id uuid) returns boolean language sql \
+        as $$ select true $$;";
+    for (more, told, not_told) in [
+        ("", "no file defines that one", "shows none"),
+        (empty, "shows none", "no file defines that one"),
+    ] {
+        let sql = format!(
+            "{more}\n{}",
+            definer("p_id uuid, p_name text", "void", body)
+        );
+        let found = check(&PrivilegedFunctionNoAuthzChecker, &[(MIGRATION, &sql)]);
+        let row = found
+            .iter()
+            .find(|v| v.object.as_deref() == Some("public.f"));
+        let message = &row.expect("a row about the function").message;
+        assert!(message.contains(told), "{message}");
+        assert!(!message.contains(not_told), "{message}");
+    }
+}
+
 #[test]
 fn a_call_that_checks_nobody_does_not_count() {
     // The user id comes from the caller.

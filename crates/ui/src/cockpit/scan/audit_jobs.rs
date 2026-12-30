@@ -268,6 +268,7 @@ pub(crate) async fn to_its_end<T: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::Cell, rc::Rc};
 
     /// The Rescan card reads this when its run is over: a run that failed, or that the server does
     /// not know any more, is said with its reason, and no other one is called a failure.
@@ -305,6 +306,48 @@ mod tests {
             let job = AuditJob::new(&AppFolder::default(), "p1", "j1");
             assert_eq!(job.why_no_result().await.as_deref(), why, "{answer}");
         }
+    }
+
+    /// An inspection costs money. While one of the project is being started no other one of it is
+    /// sent, whichever button asks; a start of another project is.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_start_of_a_project_is_not_sent_while_the_first_waits() {
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let sent = Rc::<Cell<usize>>::default();
+        let folder = AppFolder::default();
+        let mut vdom = VirtualDom::new(|| rsx! {});
+        vdom.rebuild_in_place();
+        let (count, of) = (sent.clone(), folder.clone());
+        vdom.in_scope(ScopeId::APP, || {
+            let jobs = AuditJobs::default();
+            spawn(async move {
+                let start = |project: &str| {
+                    let count = count.clone();
+                    let send = move |_, project| async move {
+                        count.set(count.get() + 1);
+                        tokio::task::yield_now().await;
+                        Ok::<_, NotStarted>(format!("job-{project}"))
+                    };
+                    jobs.begin(of.clone(), project.to_string(), send)
+                };
+                let answers = tokio::join!(start("p1"), start("p1"), start("p2"));
+                tell.send(answers).expect("the test listens");
+            });
+        });
+        let (first, second, other) = loop {
+            tokio::select! {
+                answers = told.recv() => break answers.expect("the answers"),
+                _ = vdom.wait_for_work() => { vdom.render_immediate_to_vec(); }
+            }
+        };
+        let job = |project: &str| {
+            let id = format!("job-{project}");
+            Ok(AuditJob::new(&folder, project, &id))
+        };
+        assert!(first == job("p1") && other == job("p2"));
+        let refused = "an inspection of this project is being started.";
+        assert!(second == Err(refused.to_string()));
+        assert_eq!(sent.get(), 2);
     }
 
     /// A server that answers the window's first look and nothing after it. Each way to start an

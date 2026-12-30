@@ -531,6 +531,25 @@ fn the_places_left_survive_a_response_header() {
     );
 }
 
+/// "problem 4" within quotation marks is the client's own text, and stays as it is.
+#[test]
+fn a_problem_number_in_a_quoted_text_is_left_alone() {
+    let sealed = report(|rows, _| {
+        for (row, n) in rows.iter_mut().zip(["4", "9"]) {
+            let part = (FINDER_PIECE_CAPTURE.to_string(), "part-1".to_string());
+            let number = (FINDER_PROBLEM_CAPTURE.to_string(), n.to_string());
+            row.captures.extend([part, number]);
+        }
+        rows[1].detail = format!("Total{SEP}The page says \"Solved, see problem 4\" (problem 4).");
+    });
+    let (report, _) = exported(&sealed, &[]);
+    let f = report.findings.iter().find(|f| f.path == "src/b.ts");
+    assert_eq!(
+        f.expect("the second row").detail,
+        format!("Total{SEP}The page says \"Solved, see problem 4\" (src/a.ts:3).")
+    );
+}
+
 /// The client has no list with the AI's numbers: a sentence that uses one names the place.
 #[test]
 fn a_problem_named_by_the_ais_number_is_named_by_its_place() {
