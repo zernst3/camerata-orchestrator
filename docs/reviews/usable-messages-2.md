@@ -1,0 +1,75 @@
+Cloud review (Usable messages 2)
+Head: 22c6f7e7e3a1432ab5cfdfb573d22be80fcfec97
+VERDICT: CHANGES
+
+# Messages, queues and web sockets: second review
+
+The repairs are real. Nearly every cause that the first review named is gone on small apps, fields are compared where they weren't before, and on an unchanged real app the check finds three mistakes that nobody planted. On real apps I hadn't shown the author, though, only 16 of 40 faults are certain. The author's own practice apps give 43 of 51, so the check knows the ways of those apps better than those of others. A few causes stand behind most of the difference, and the first two below are small.
+
+## The five points
+
+| Point | Holds? | Measured |
+|---|---|---|
+| 1. No false report | **No** | 0 on nine real apps and their look-alikes. But 13 small correct apps are reported, see below |
+| 2. At least 8 of 10 certain, the rest said with a true reason | **No** | 16 of 40 certain, 4 passed over |
+| 3. Fewer than two "can't tell" per app | **No** | 25 lines on 9 apps, so 2.8 |
+| 4. What isn't read is said | **Partly** | Much better. Two ways through the comparison still end without a line, cause 1 |
+| 5. Time stays | **Yes** | The app with many translation files is back from 6.1 s to 1.7 s. An app of about 510,000 lines takes 5.4 to 6.3 s, at the start 4.8 to 5.0 |
+
+## Real apps
+
+The first six apps are those of the first review. Three are new to the reviews.
+
+| | Six apps, first review | Six apps, now | Three new apps | All nine |
+|---|---|---|---|---|
+| Planted | 27 | 27 | 13 | 40 |
+| Reported for certain | 10 | 11 | 5 | 16 |
+| Can't tell, or left to a person | 11 | 14 (2 of them left to a person) | 6 | 20 |
+| Passed over without a word | 6 | 2 | 2 | 4 |
+| False reports, look-alikes and unchanged apps | 0 | 0 | 0 | 0 |
+| Can't tell on the unchanged apps, in lines | 15 | 17 | 8 | 25 |
+
+Look-alikes: 26 and 12. In one app two real reports and one planted fault that were certain at an earlier commit are only "can't tell" now, cause 4.
+
+## Correct code that is reported for certain
+
+In the order of how often real apps are likely to have it:
+
+1. **An error that may be a text or an object.** The server sends `str(e)` as the value, and the page has `if (e.response) ...; else if (e.message) ...; return e`, or `d.message || d`. The report: "value 1 is a text, and the receiver takes an object". Reading a field of a text gives `undefined` and breaks nothing. When every field is asked for and the whole value is used after that, a text is meant to be possible. It is hidden in one of the real apps now, only because its library isn't recognised (cause 2). **So repair this one first.** Checked with `if` and `else if`, with a destructured value, and with `||`; with `typeof` it is quiet.
+2. **A promise around `emit`:** `(name, data) => new Promise((resolve) => socket.emit(name, data, resolve))`. "Value 2 is a text, and the server takes a function". `resolve` belongs to the inner function, but it gets the first value of the call of the outer one. Three ways of writing it are reported. With `(res) => resolve(res)` it is quiet.
+3. **Two places joined because they are spelled the same** (`FEWEST = 4` in `own_functions.rs`). A menu, a reducer or keys with four of the words that the page sends to somebody else's server: four small apps, all four reported. The first look ahead has the details. A road from the connection to the place that asks would be a proof, the words alone are not.
+4. **Another object with the same key as a kept connection:** `people.get(id).socket` and `printers.get(id).socket`. The table has to count, not only the key.
+5. **Something of the app adds a field on the way:** an object around the connection in Python, and for BullMQ a function around the handler that sets `job.data.trace` before it calls the handler. "No sender gives it" is true, but the field is there.
+6. **Pydantic settings that stand elsewhere** (`model_config = CAMEL`), and `computed_field` imported under another name. The text of the line is searched for words. What isn't written out there isn't known.
+
+The rest is quiet: 37 of 41 new cases for answers, kept connections, models and chains, and 20 of 21 for BullMQ. Five published packages with BullMQ have no report.
+
+## Why faults aren't certain
+
+Each cause was tried alone on a small app or on a changed copy.
+
+1. **Two ways that end without a word.** When one more sender may exist that isn't known, and none of the known senders gives a field, then
+   - a field that is only **asked for** (`if (d.message) ...`) gets no line at all, and
+   - a field that is read **under a condition of the message** (`if (d.success) show(d.operation)`) gets none either.
+
+   The pair then counts as "agree". In `look` of `fields/compare.rs` these are the returns after `!nobody` and after `When::ByMessage`. Both need at least the line "the code does not show whether a field that is read is sent". When the known senders give a field beside it that nobody reads, it is nearly a proof.
+
+   **Why another sender "may exist":** because of uses of the Python connection that send nothing: `socketio.store` (a field of the app's own), `socketio.server` to count who is there, and `hasattr(socketio, "shutdown")`. Each one keeps every message of the app open. Without these lines, that app goes from 3 certain reports to 5, and one that was left to a person is certain too. A use of the connection matters only when it is handed on to code that isn't shown, or when the method may send.
+2. **The library under a name of the app's own.** `import { io } from "socketio"`, with an alias in the settings of webpack, Vite or TypeScript. The whole browser side isn't seen, 38 messages stay open, and the reason ("the name also stands here, and this is not read as a sender or a receiver") doesn't lead anybody there. With the real name in place, the copy with the planted faults goes from 0 certain reports to 5, and one of the 5 is the false report 1 above. An alias for a library stood in the settings of a small app and wasn't used either. Where no settings show the alias, a file that calls `io("/x")` and then `.emit` and `.on` with names that the server has is good evidence.
+3. **A function of the app around the handler in Python.** `@socketio.on("run")`, below it `@needs_login(store)`, which hands on `*args, **kwargs`. The fields aren't compared, with or without a value for the decorator. For Celery a decorator like this is read already. It is the usual way to protect a socket, so it stands in most Python apps with a login.
+4. **A message that is kept and sent later.** `waiting = json` when the connection is closed, and `socket.send(waiting)` when it is open. It counts as "a name that is put together at run time" and keeps every message to the server open. The variable only ever holds messages that are already known. Without this one line, that app has 3 certain reports instead of 0. Its other faults hang on the next cause.
+5. **A function of the app that takes the connection:** `sendObj(id, data)` calls `send(clients[id].ws, JSON.stringify(data))`. The connection in the table is read now, but not when it is handed to a function as a value. The reason given on the small app, "the code does not show the program at the other end", isn't true.
+6. **A task name that nothing has, in the app's own package.** It stays "may belong to another package", because the last part of the name stands somewhere in the **text** of that file, here inside the longer name of another function (`text.contains(function)`). Only a `def` of that name should count.
+7. **A type inside a message, behind the app's own way of sending.** Two faults in fields and one in a type are only met by name. The same on a small app is certain, so it is the way there that isn't followed.
+8. **A listener that is a prop counts for the whole repository.** `has_handler("onClose")` is true when any file of the repository has such a prop. Two real reports in a published package are lost by this, without a line. Named in the first look ahead, still open.
+
+## What to do first
+
+1. The false reports 1 and 2, because repairing cause 2 below brings the first one to light in real apps.
+2. Causes 1, 3 and 6: small, and each hides faults in every app that is written like this.
+3. Causes 2, 4 and 5: they keep whole apps open, so they also decide point 3.
+4. Then measure again on apps that no test was written from.
+
+## Not checked
+
+The test suite and clippy were not run again here. Of the 40 faults every line of the program was read by hand; "can't tell" is counted generously, also where the reason is wrong (causes 4, 5 and 6). The small apps show what the check does with a way of writing, not how often it occurs. The apps are packages from public registries, so files of their repositories can be missing, such as the settings of a build tool.
