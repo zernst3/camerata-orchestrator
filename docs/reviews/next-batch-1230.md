@@ -43,6 +43,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The look-up in the code: three smaller points of its review | Look up in the code, open points 1 | `9f8470cc6` | none. Only this one commit: the piece below it on its branch, "Depends on a check, open points", has a must-fix |
 | Two tests of the recent parts know the joined group forms | Written for this batch, see below | not reviewed by another session yet | none |
 | A group decision that stopped counting, and how severe a row was shown | Group decision stopped 2 and Row severity seen 2 | `679a30ebf`, `2f6bb5369` | Three, see below |
+| The recorded form of the review names the mark and the hold of a check | Written for this batch: "Depends on a check" brought two new words into closed lists that the train records | not reviewed by another session yet | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -143,14 +144,19 @@ fails when I take the repair out: the rows whose severity was set on the group t
 With the missing tests of the recent parts (`f798bbd33`): 5,399 tests of the checks and the secrets search, 49 guard tests and 1,549 server tests pass. Of
 2,559 UI tests without a browser two failed, the two described above.
 
-With "Row severity seen": clippy is clean and 2,421 server tests around it pass.
+At `3990e79cc`, with every commit of the table: clippy is clean. All 2,560 UI tests without a browser, 1,900 tests of `camerata-api-types` and
+`camerata-ui-core`, and 24 click-throughs (group decision, lost decisions, checks, group severity) pass. All 117 test programs of the server pass too,
+637 tests, and of the server's own tests the 2,421 around the last join. None fails. The 5,399 tests of the checks and the
+secrets search ran at `f798bbd33`. Nothing in those two crates changed since.
 
-**Still running:** the UI tests, the server's test programs and the click-throughs of that last join. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+**Still running:** the complete server suite.
+
+**Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 04:40 UTC.
+Looked at on December 30, 05:05 UTC.
 
 | Piece | State |
 |---|---|
@@ -159,7 +165,7 @@ Looked at on December 30, 04:40 UTC.
 | Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
-Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`).
+Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`17bfd5ad5`).
 
 ## For the owner
 
