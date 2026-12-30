@@ -1,6 +1,7 @@
 //! Clients that come from around a function: a parameter whose type stands where the function is
 //! handed over, and what a context of React or a store holds.
 
+use super::callers::Callers;
 use super::client::{of_type, trace, Client};
 use super::clients::Clients;
 use crate::client_server::syntax::module::{is_function, Binding, Origin, Param};
@@ -12,9 +13,19 @@ const MAX_TYPES: usize = 6;
 /// How deep a function may stand in the object that a call gets.
 const MAX_KEYS: usize = 4;
 
-/// The parameter of a function that says no type itself: `withAuth((user, supabase) => ...)`,
-/// `define({ run(ctx) { ... } })`, `const store: Store = { load(client) { ... } }`.
+/// The parameter of a function that says no type itself.
 pub(super) fn parameter<'s>(
+    program: &Clients<'_, 's>,
+    file: FileId,
+    param: &Param<'s>,
+    left: usize,
+) -> Option<Client> {
+    handed_over(program, file, param, left).or_else(|| by_callers(program, file, param, left))
+}
+
+/// By the type of the place where the function stands: `withAuth((user, supabase) => ...)`,
+/// `define({ run(ctx) { ... } })`, `const store: Store = { load(client) { ... } }`.
+fn handed_over<'s>(
     program: &Clients<'_, 's>,
     file: FileId,
     param: &Param<'s>,
@@ -75,6 +86,43 @@ pub(super) fn parameter<'s>(
         }
         _ => None,
     }
+}
+
+/// What the calls of a function without types give it: `clean(supabase, "orders")`.
+fn by_callers<'s>(
+    program: &Clients<'_, 's>,
+    file: FileId,
+    param: &Param<'s>,
+    left: usize,
+) -> Option<Client> {
+    let left = left.checked_sub(1)?;
+    let tree = &program.module(file)?.tree;
+    // It has no name to call it by.
+    if tree.is(tree.parent(param.function), "arguments") {
+        return None;
+    }
+    let function = At {
+        file,
+        node: param.function,
+    };
+    let asked = (function, param.index, param.path.clone());
+    program.once_given(asked, || {
+        let given = Callers::by_name(program, function).known.into_iter();
+        let given = given.filter_map(|call| {
+            let module = program.module(call.file)?;
+            let node = *module.arguments(call.node).get(param.index)?;
+            let at = At { node, ..call };
+            if param.path.is_empty() {
+                return trace(program, at, left);
+            }
+            let keys = param.path.iter();
+            match keys.fold(program.value(at), |v, key| program.member_of(v, key)) {
+                Value::Code(at) => trace(program, at, left),
+                _ => None,
+            }
+        });
+        Client::one_of(given)
+    })
 }
 
 /// What the function that gets a handler gives it: `handler(user, supabase)`.

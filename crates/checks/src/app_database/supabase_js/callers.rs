@@ -14,6 +14,16 @@ pub(super) struct Callers {
 
 impl Callers {
     pub(super) fn of(program: &Program<'_>, function: At) -> Self {
+        Self::by(program, function, true)
+    }
+
+    /// Only the calls by its own name, `clean(rows)`, and not the ones on an object. A method with a
+    /// common name is called in too many places to look at each.
+    pub(super) fn by_name(program: &Program<'_>, function: At) -> Self {
+        Self::by(program, function, false)
+    }
+
+    fn by(program: &Program<'_>, function: At, with_members: bool) -> Self {
         let mut found = Callers::default();
         let Some(module) = program.module(function.file) else {
             return found;
@@ -46,11 +56,12 @@ impl Callers {
             }
         }
         // `orders.open()`, `this.open()`
-        for file in name.into_iter().flat_map(|n| program.files_with(n)) {
+        let member = name.filter(|_| with_members);
+        for file in member.into_iter().flat_map(|n| program.files_with(n)) {
             let Some(module) = program.module(*file) else {
                 continue;
             };
-            for place in module.members_called(name.unwrap_or_default()) {
+            for place in module.members_called(member.unwrap_or_default()) {
                 take(*file, module, *place);
             }
         }

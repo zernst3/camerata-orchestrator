@@ -53,6 +53,24 @@ fn a_context_gives_what_its_type_says() {
 }
 
 #[test]
+fn a_function_without_types_gets_the_client_of_its_callers() {
+    for code in [
+        "const clean = async (db, table) => { await db ASK }; clean(createClient(url, key), 'orders');",
+        "function clean({ db }) { return db ASK } const db = createClient(url, key); clean({ db });",
+        "function outer(db) { return inner(db); } function inner(db) { return db ASK }
+         outer(createClient(url, key));",
+    ] {
+        assert_eq!(queries(code), 1, "{code}");
+    }
+    assert_eq!(
+        queries("function clean(db) { return db ASK } clean(other());"),
+        0
+    );
+    let itself = "function again(db) { again(db); return db ASK }";
+    assert_eq!(queries(itself), 0);
+}
+
+#[test]
 fn another_thing_from_a_wrapper_is_no_client() {
     for code in [
         "type Handler = (user: string, list: Map<string, string>) => void;

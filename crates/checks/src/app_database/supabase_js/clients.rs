@@ -29,6 +29,9 @@ pub(super) struct Given {
     pub(super) typed: Option<NodeId>,
 }
 
+/// A parameter: its function, its place there and the keys that are taken out of it.
+pub(super) type ParamOf<'s> = (At, usize, Vec<&'s str>);
+
 /// The names of one file.
 #[derive(Default)]
 pub(super) struct Names<'s> {
@@ -43,6 +46,9 @@ pub(super) struct Clients<'p, 's> {
     program: &'p Program<'s>,
     names: RefCell<HashMap<FileId, Rc<Names<'s>>>>,
     known: RefCell<HashMap<Asked<'s>, Option<Client>>>,
+    /// What the callers of a function give one of its parameters. `None` as long as it is looked for,
+    /// so that a function that calls itself ends.
+    given: RefCell<HashMap<ParamOf<'s>, Option<Client>>>,
     looks: Cell<usize>,
     names_a_schema: OnceCell<bool>,
 }
@@ -61,6 +67,7 @@ impl<'p, 's> Clients<'p, 's> {
             program,
             names: RefCell::default(),
             known: RefCell::default(),
+            given: RefCell::default(),
             looks: Cell::new(0),
             names_a_schema: OnceCell::new(),
         }
@@ -97,6 +104,21 @@ impl<'p, 's> Clients<'p, 's> {
     }
 
     /// The answer, looked up only when nobody asked before.
+    /// The same for a parameter, however many steps led to it.
+    pub(super) fn once_given(
+        &self,
+        param: ParamOf<'s>,
+        look: impl FnOnce() -> Option<Client>,
+    ) -> Option<Client> {
+        if let Some(known) = self.given.borrow().get(&param) {
+            return known.clone();
+        }
+        self.given.borrow_mut().insert(param.clone(), None);
+        let found = look();
+        self.given.borrow_mut().insert(param, found.clone());
+        found
+    }
+
     pub(super) fn once(
         &self,
         asked: Asked<'s>,
