@@ -152,7 +152,9 @@ pub(super) fn need(
     match tree.kind(at.node) {
         "subscript" => {
             let up = tree.parent(at.node);
-            if tree.field(at.node) == "left" || tree.is(up, "delete_statement") {
+            // `args["size"] + 1` has it on the left as well, and reads it.
+            let is_set = tree.field(at.node) == "left" && tree.is(up, "assignment");
+            if is_set || tree.is(up, "delete_statement") {
                 return None;
             }
             let on = tree.child(at.node, "value").map(here);

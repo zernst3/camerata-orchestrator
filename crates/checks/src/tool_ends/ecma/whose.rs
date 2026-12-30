@@ -95,6 +95,11 @@ fn by_callers(
         let argument = module.arguments(call.node).get(index).copied();
         let argument = argument.map(|node| At { node, ..*call });
         let own = argument.and_then(|argument| match flow.roles.of(argument)? {
+            // `trimmed(args.place)` for `text` of that function.
+            Role::Field(own, by) if own == key => match by {
+                By::Others => whose(flow, argument, key, name),
+                by => Some(by),
+            },
             Role::Args(added) => match added.by(key)? {
                 By::Others => at_object(flow, module, argument, key, name, left),
                 by => Some(by),

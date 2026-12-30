@@ -51,6 +51,7 @@ mod registered;
 mod roles;
 mod schema;
 mod uses;
+mod whose;
 mod wrappers;
 
 use std::collections::HashSet;

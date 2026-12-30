@@ -6,6 +6,8 @@
 //! own functions. An expression that is not reached from such a place has no role.
 
 mod carriers;
+pub(super) mod copies;
+mod helpers;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -21,7 +23,7 @@ use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
-use crate::tool_ends::added::{Added, By, Writes, ANY};
+use crate::tool_ends::added::{Added, By, Writes, ANY, OTHERS};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
 use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
@@ -84,6 +86,8 @@ pub(super) struct Roles<'p, 's> {
     handed: RefCell<HashMap<(At, usize), Role>>,
     /// Where code writes to the dict a name holds.
     writes: Writes<Name<'s>, Write>,
+    /// The functions that give back what they get.
+    helpers: RefCell<HashMap<At, helpers::Given>>,
     /// The classes of the repository that keep a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
     held: Held,
@@ -109,6 +113,7 @@ impl<'p, 's> Roles<'p, 's> {
             compared: RefCell::default(),
             handed: RefCell::new(handed.collect()),
             writes: RefCell::default(),
+            helpers: RefCell::default(),
             carriers: RefCell::default(),
             held: Held::default(),
             depth: Cell::new(0),
@@ -301,8 +306,26 @@ impl<'p, 's> Roles<'p, 's> {
             }
             "call" => self.called(tree, at),
             "dictionary" => self.merged(at),
+            "dictionary_comprehension" => {
+                self.copied(copies::comprehended(self.program, at)?, None)
+            }
             _ => None,
         }
+    }
+
+    /// A copy of the arguments has their fields, and those of `own`, which was there before.
+    fn copied(&self, copy: copies::Copy, own: Option<At>) -> Option<Role> {
+        let mut added = match self.of(copy.from)? {
+            Role::Args(added) => added,
+            _ => return None,
+        };
+        for key in own.into_iter().flat_map(|own| self.keys(own)) {
+            added.set(key, false);
+        }
+        if !copy.is_same {
+            added.set(ANY.to_string(), false);
+        }
+        Some(Role::Args(added))
     }
 
     /// The part `key` of what `on` is, as `on.key` or `on["key"]`.
@@ -446,6 +469,9 @@ impl<'p, 's> Roles<'p, 's> {
         if self.program.function_of(at) == Some(function) {
             arguments.iter().find_map(|a| self.of(here(a.value)))?;
         }
+        if let Some(role) = self.handed_on(at, function) {
+            return role;
+        }
         let returns = self.held.returns(self.program, function);
         returned(returns.iter().filter_map(|r| self.of(*r)))
     }
@@ -568,7 +594,12 @@ impl<'p, 's> Roles<'p, 's> {
         };
         let role = |bound: &Bound<'s>| match bound {
             Bound::Value(node) => self.of(here(*node)).or_else(|| {
-                keeps_calls(self.program, self, name, here(*node)).then_some(Role::Calls)
+                let made = here(*node);
+                let calls = keeps_calls(self.program, self, name, made).then_some(Role::Calls);
+                calls.or_else(|| {
+                    let copy = copies::filled(self.program, name, made)?;
+                    self.copied(copy, dict(self.program, made))
+                })
             }),
             Bound::Other(node) => self.target(tree, here(*node)),
             Bound::Param { function, index } => self.param(here(*function), *index, name.1),
@@ -681,9 +712,13 @@ impl<'p, 's> Roles<'p, 's> {
             {
                 let key = tree.child(up, "subscript").map(here);
                 let key = key.and_then(|key| self.program.text(key));
+                // `copy[key] = value`: what the model gave, under its own name.
+                let is_filled = key.is_none() && copies::is_filled_at(self.program, here(place));
                 // `args["count"] += 1` reads what the model gave first.
                 let is_new = tree.is(around, "assignment");
-                keys.set(key.unwrap_or_else(|| ANY.to_string()), is_new);
+                if !is_filled {
+                    keys.set(key.unwrap_or_else(|| ANY.to_string()), is_new);
+                }
             }
             // `args |= {"user_id": user.id}`.
             ("augmented_assignment", "left") => {
@@ -886,10 +921,32 @@ impl<'p, 's> Roles<'p, 's> {
             return Some(role);
         }
         let mut found: Option<Role> = None;
+        // When one gives a field and another all of the arguments, what the function reads may
+        // be a field of either.
+        let mut parts: BTreeSet<String> = BTreeSet::new();
         for call in self.callers(function) {
             let given = self.given(*call, function);
             let role = given.into_iter().find(|(i, _)| *i == index);
-            found = join(found, role.map(|(_, role)| role));
+            match role.map(|(_, role)| role) {
+                Some(Role::Field(key, by)) => {
+                    parts.insert(key.clone());
+                    found = found.or(Some(Role::Field(key, by)));
+                }
+                Some(role) if matches!(found, Some(Role::Field(..))) => found = Some(role),
+                role => found = join(found, role),
+            }
+        }
+        match &mut found {
+            Some(Role::Args(added)) if !parts.is_empty() => {
+                added.set(OTHERS.to_string(), false);
+            }
+            Some(Role::Checked(..)) if !parts.is_empty() => {
+                let mut added = Added::default();
+                added.set(OTHERS.to_string(), false);
+                found = Some(Role::Args(added));
+            }
+            Some(Role::Field(..)) if parts.len() > 1 => return None,
+            _ => {}
         }
         if found == Some(Role::Raw) && self.is_an_object(function, index, name) {
             return Some(Role::args());

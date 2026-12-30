@@ -17,7 +17,7 @@ use super::flow::{operator, Flow};
 use super::mended::asks_for_none;
 use super::needs::named_by_callers;
 use super::registered::store_of;
-use super::roles::{operands, Role, Roles};
+use super::roles::{copies, operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, PythonProgram, Value};
@@ -487,6 +487,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         What::Whole if field == "right" && self.is_only_asked(tree, here(up)) => {
                             Understood
                         }
+                        What::Whole if field == "right" && self.is_copied(here(up)) => Understood,
                         What::Whole if field == "right" && !self.is_told(tree, here(up)) => {
                             Loose(KEYS_READ.to_string())
                         }
@@ -544,6 +545,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 let callee = tree.child(call, "function").map_or("", |c| tree.text(c));
                 tree.is(up, "interpolation") || (tree.is(up, "argument_list") && is_log(callee))
             }
+        })
+    }
+
+    /// Whether the loop at `each` only makes a copy, which is followed.
+    fn is_copied(&self, each: At) -> bool {
+        copies::only_copies(self.program(), each, |at| {
+            matches!(self.flow.roles.of(at), Some(Role::Args(_)))
         })
     }
 
@@ -721,6 +729,14 @@ impl<'s> Uses<'_, '_, '_, 's> {
             {
                 Understood
             }
+            "items" | "keys"
+                if self.is_copied(At {
+                    node: tree.parent(call.node),
+                    ..call
+                }) =>
+            {
+                Understood
+            }
             "get" | "pop" | "items" | "keys" | "values" | "popitem" | "__iter__" => {
                 Loose(KEYS_READ.to_string())
             }
@@ -780,6 +796,14 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
         if named_by_callers(self.program(), self.flow.roles, subscript).is_some() {
             return Understood;
+        }
+        // `args[key]` for each key of `args`: what is done with the key says what this reads.
+        let through = key.and_then(|key| copies::goes_through(self.program(), key));
+        let on = self.program().child(subscript, "value");
+        if let (Some(from), Some(on)) = (through, on) {
+            if self.program().source(from) == self.program().source(on) {
+                return Understood;
+            }
         }
         let up = tree.parent(subscript.node);
         // `args[key] = value`: any key may be the code's own from then on.

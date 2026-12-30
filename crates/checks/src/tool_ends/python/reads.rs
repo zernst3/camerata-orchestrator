@@ -21,6 +21,7 @@ use super::registered::held_as;
 use super::roles::{Role, Roles};
 use super::schema::{checked_by, refuses};
 use super::uses::Use;
+use super::whose::whose;
 use super::wrappers::only_passes_on;
 use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::{At, FileId};
@@ -527,7 +528,16 @@ impl<'s> Runner<'_, '_, '_, 's> {
             return;
         };
         match role {
+            // `args.pop("note", None)` by itself takes it out and reads nothing.
+            Role::Field(..) if is_taken_out(program, at) => {}
             Role::Field(key, by) => {
+                let by = match by {
+                    By::Others => whose(self.flow, at, &key, found.start.name),
+                    by => Some(by),
+                };
+                let Some(by) = by else {
+                    return;
+                };
                 let place = program.place(at);
                 found.spoken.stands(&key, program.source(at), &place);
                 if let Some(need) = need(program, self.flow.roles, at, &key, MAX_NAMES) {
@@ -805,10 +815,23 @@ fn is_wrapped(program: &PythonProgram<'_>, function: At) -> bool {
     })
 }
 
+/// Whether `args.pop("note", None)` at `at` is a line of its own.
+fn is_taken_out(program: &PythonProgram<'_>, at: At) -> bool {
+    let Some(tree) = program.tree(at.file) else {
+        return false;
+    };
+    let callee = tree.child(at.node, "function");
+    let method = callee.and_then(|callee| tree.child(callee, "attribute"));
+    tree.is(tree.parent(at.node), "expression_statement")
+        && method.is_some_and(|method| tree.text(method) == "pop")
+        && program.arguments(at).len() == 2
+}
+
 /// The need of a field that the code may have set itself.
 fn given_by(by: Option<By>, need: Need) -> Need {
     match by {
         Some(By::Either) if need != Need::Copes => Need::SetAtTimes,
+        Some(By::Others) if need != Need::Copes => Need::OfOthers,
         _ => need,
     }
 }

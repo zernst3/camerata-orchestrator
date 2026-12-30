@@ -15,6 +15,7 @@ mod compare_ecma;
 mod compare_python;
 mod converted;
 mod copied;
+mod copied_python;
 mod described_ecma;
 mod described_python;
 mod described_twice;
