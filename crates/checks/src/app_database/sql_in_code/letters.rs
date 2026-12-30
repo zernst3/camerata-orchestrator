@@ -58,8 +58,13 @@ impl Letters {
                     tables.insert(table.name.name);
                 }
                 for part in schema.not_read {
-                    if let Hides::Names(hidden) = part.hides {
-                        names.extend(hidden);
+                    match part.hides {
+                        Hides::Names(hidden) => names.extend(hidden),
+                        Hides::Models(all) => names.extend(
+                            all.into_iter()
+                                .flat_map(|(table, columns)| columns.into_iter().chain([table])),
+                        ),
+                        _ => {}
                     }
                 }
             }

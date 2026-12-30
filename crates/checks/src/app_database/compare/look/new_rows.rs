@@ -59,7 +59,13 @@ impl<'a> Look<'a> {
                             same.any(|t| !is_needed(t, &c.name))
                         })
                     })
-                    .or_else(|| self.hidden(database, (&table.schema, &c.name), Kind::Column))
+                    .or_else(|| {
+                        self.hidden(
+                            database,
+                            (&table.schema, &c.name),
+                            (Kind::Column, Some(&table.name)),
+                        )
+                    })
                     .or_else(|| self.may_be_gone(database, table, Some(&c.name)))
                     .or_else(|| self.is_filled(table, &c.name)),
             })

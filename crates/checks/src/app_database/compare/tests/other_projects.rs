@@ -115,3 +115,29 @@ fn a_client_in_what_a_request_carries() {
         );
     }
 }
+
+/// `env("SUPABASE_URL")`: the setting is the text that the call gives, and not the parameter.
+#[test]
+fn a_small_function_that_reads_the_setting() {
+    let web = "createClient(import.meta.env.VITE_SUPABASE_URL, k).from('orders').select('id');";
+    for helper in [
+        "function env(name: string) { const value = process.env[name]; if (!value) throw new Error(name); return value; }",
+        "const env = (name: string) => process.env[name]!;",
+        "const env = (name: string) => { const v = Deno.env.get(name); if (!v) throw 1; return v; };",
+    ] {
+        for made in [
+            "const db = createClient(env('SUPABASE_URL'), k);",
+            "const url = env('SUPABASE_URL'); const db = createClient(url, k);",
+            "const db = createClient(env('SUPABASE_URL') || env('VITE_SUPABASE_URL'), k);",
+        ] {
+            let code = format!("{helper} {made} db.from('orders').select('zz');");
+            let found = asked(&[("src/w.ts", web), ("src/a.ts", &code)]);
+            assert_eq!(differences(&found), ["column orders.zz (never made)"], "{code}");
+        }
+        let partner = format!(
+            "{helper} createClient(env('SUPABASE_URL'), k).from('orders').select('id');
+             createClient(env('PARTNER_SUPABASE_URL'), k).from('orders').select('zz');"
+        );
+        assert!(is_another(&asked(&[("src/a.ts", &partner)]), "PARTNER_SUPABASE_URL"));
+    }
+}

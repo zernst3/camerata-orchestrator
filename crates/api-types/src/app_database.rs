@@ -504,6 +504,8 @@ pub enum Hides {
     Nothing,
     /// Any table, column or function with one of these names.
     Names(Vec<String>),
+    /// These tables with these columns each, as models name them.
+    Models(std::collections::BTreeMap<String, Vec<String>>),
     /// Tables with one of these names, and no column of another table.
     Tables(Vec<String>),
     /// Functions with one of these names.

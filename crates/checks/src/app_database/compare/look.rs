@@ -135,6 +135,9 @@ impl<'a> Look<'a> {
             Hides::Names(names) => {
                 names.contains(&table.name) && names.iter().any(|name| name == column)
             }
+            Hides::Models(tables) => tables
+                .get(&table.name)
+                .is_some_and(|columns| columns.iter().any(|name| name == column)),
             Hides::Rules(names) => names.is_empty() || names.iter().any(|name| name == column),
             Hides::Nothing
             | Hides::Tables(_)
@@ -177,7 +180,7 @@ impl<'a> Look<'a> {
         &self,
         database: Database<'_>,
         (schema, name): (&str, &str),
-        kind: Kind,
+        (kind, table): (Kind, Option<&str>),
     ) -> Option<String> {
         self.of(database)
             .flat_map(|(_, all)| &all.not_read)
@@ -187,6 +190,14 @@ impl<'a> Look<'a> {
                 Hides::TablesAndFunctions => kind != Kind::Column,
                 Hides::AllFunctions => kind == Kind::Function,
                 Hides::InSchema(only) => kind != Kind::Column && only == schema,
+                Hides::Models(tables) => match (kind, table) {
+                    (Kind::Table, _) => tables.keys().any(|one| may_be_the_same(name, one)),
+                    (Kind::Column, Some(table)) => {
+                        let mut same = tables.iter().filter(|(one, _)| *one == table);
+                        same.any(|(_, all)| all.iter().any(|one| may_be_the_same(name, one)))
+                    }
+                    _ => false,
+                },
                 Hides::Tables(names) => kind == Kind::Table && names.iter().any(|one| one == name),
                 Hides::Functions(names) => {
                     kind == Kind::Function && names.iter().any(|n| n == name)
@@ -279,7 +290,7 @@ impl<'a> Look<'a> {
             let schema = &name.schema;
             return Some(format!("{} {schema}", reasons::NOTHING_IN_SCHEMA));
         }
-        self.hidden(database, (&name.schema, &name.name), kind)
+        self.hidden(database, (&name.schema, &name.name), (kind, None))
     }
 
     /// Whether a model has the table and not the column.
@@ -420,7 +431,11 @@ impl<'a> Look<'a> {
         if let Some(why) = open {
             return Found::Hidden(why.clone());
         }
-        if let Some(why) = self.hidden(database, (&table.schema, name), Kind::Column) {
+        if let Some(why) = self.hidden(
+            database,
+            (&table.schema, name),
+            (Kind::Column, Some(&table.name)),
+        ) {
             return Found::Hidden(why);
         }
         let other = |s: &Schema| {
@@ -613,7 +628,7 @@ impl<'a> Look<'a> {
 
     /// Why there may be another overload of a function that is listed.
     pub(super) fn hides_a_function(&self, database: Database<'_>, name: &Name) -> Option<String> {
-        self.hidden(database, (&name.schema, &name.name), Kind::Function)
+        self.hidden(database, (&name.schema, &name.name), (Kind::Function, None))
     }
 
     /// Whether the types that a tool wrote from the live database have the name. `None` when the
@@ -647,6 +662,13 @@ pub(super) fn makes_something(schema: &Schema) -> bool {
 const SYSTEM: &[&str] = &["ctid", "tableoid", "xmax", "xmin"];
 
 /// The name among `known` that has the same letters and digits as `name`.
+/// Whether a model may mean the name: `dueOn` for `due_on`, and never `UserNote` for `usernote`,
+/// which are two names in the database.
+fn may_be_the_same(name: &str, of_the_model: &str) -> bool {
+    let is_by_letters = name.eq_ignore_ascii_case(of_the_model);
+    name == of_the_model || (!is_by_letters && in_another_spelling(name, [of_the_model]).is_some())
+}
+
 pub(super) fn in_another_spelling<'n>(
     name: &str,
     known: impl IntoIterator<Item = &'n str>,

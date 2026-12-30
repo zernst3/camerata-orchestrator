@@ -37,7 +37,8 @@ pub(crate) fn read(root: &Path, paths: &[&Vec<String>]) -> Vec<(String, String)>
         let Ok(bytes) = std::fs::read(&full) else {
             continue;
         };
-        if !is_wanted && asks_for_nothing(path, &bytes) {
+        let makes_one = || makes_a_table(path, &String::from_utf8_lossy(&bytes));
+        if !is_wanted && asks_for_nothing(path, &bytes) && !makes_one() {
             // It counts as read: there is nothing in it for this check.
             found.push((path.clone(), String::new()));
             continue;

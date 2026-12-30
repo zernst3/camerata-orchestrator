@@ -86,18 +86,21 @@ impl Model {
     /// What a query may ask for although no migration makes it.
     fn hides(&self) -> Option<Schema> {
         let first = self.tables.first()?;
-        let names = self.tables.iter().flat_map(|t| {
-            let columns = t.columns.iter().map(|c| c.name.clone());
-            columns.chain([t.name.name.clone()])
-        });
-        let names: std::collections::BTreeSet<String> = names.collect();
+        let mut names: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for table in &self.tables {
+            let columns = table.columns.iter().map(|c| c.name.clone());
+            names
+                .entry(table.name.name.clone())
+                .or_default()
+                .extend(columns);
+        }
         Some(Schema {
             database: self.folder.clone(),
             not_read: vec![NotRead {
                 more: 0,
                 place: first.place.clone(),
                 reason: NAMED_BY_A_MODEL.to_string(),
-                hides: Hides::Names(names.into_iter().collect()),
+                hides: Hides::Models(names),
             }],
             ..Schema::default()
         })

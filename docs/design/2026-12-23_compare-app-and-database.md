@@ -192,7 +192,7 @@ Now that is 27 open points on 15 apps, 1.8 for an app, and 12 of them stand in t
 
 In set 5 one app has 25 of the 58 open faults: its files make only 11 of the 23 tables that it uses. Without it 109 of 142 are certain (77%). The first eleven practice apps are at 31 of 33, as before.
 
-**Reports on unchanged apps.** Set 4 has 85, 72 of them in one app. That app keeps the generated types of its live database, and these say the same as every one of the 72. Of the 36 in set 5 at its first look about half were false or doubtful. Four causes made them, all repaired: a script that moves rows before a later migration, a database in memory in a test, `rank` read as a column that is always there, and files that stay behind the database. The 8 in set 6 were read one by one, and the files show each to be right.
+**Reports on unchanged apps.** Set 4 has 85, 72 of them in one app. That app keeps the generated types of its live database, and these say the same as every one of the 72. Of the 36 in set 5 at its first look about half were false or doubtful. Four causes made them, all repaired: a script that moves rows before a later migration, a database in memory in a test, `rank` read as a column that is always there, and files that stay behind the database. The 8 in set 6 were read one by one, and the files show each to be right. The same holds for 8 new ones in set 5, which came with the last repair.
 
 **"Can't tell" on unchanged apps, in both ways of counting** (in sets 4 to 6 only the apps with queries that can be compared):
 
@@ -217,7 +217,9 @@ So the third point of the bar holds on the first 26 apps and not on the new ones
 7. **A table or a column that varies:** a list that the code changes is no fixed list, and a condition on the name of the table says which ones are asked.
 8. **Built files** (long lines, made by a tool) are not read, and the coverage line counts them.
 9. **One cause is one point.** Several tables that no file makes, names of models without a migration, and tables of one old dump each stand there once, with all their names and the number of places.
-10. **Time:** the class behind a name is looked up once. The largest app went from 120 to 18 seconds.
+10. **A small function that reads a setting:** in `env("SUPABASE_URL")` the address is the text that the call gives, and not the parameter. This left whole apps open, and it took two projects for one.
+11. **Names of models count for their own table,** letter by letter: a column that only another model has is a certain fault, and `UserNote` is not `usernote`.
+12. **Time:** the class behind a name is looked up once. The largest app went from 120 to 18 seconds.
 
 **Known and still open:** items that are copied out of a parameter (`lines.map((line) => ({ ...line, order_id }))`), a client of a hand-written type, a filter put together as text for `.or()`, MySQL's `delete i from items i`. Each of them is "can't tell" and says why.
 

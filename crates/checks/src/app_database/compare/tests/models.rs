@@ -248,3 +248,34 @@ fn an_escape_sign_leaves_the_file_clear() {
     let found = asked(DUE, &[update]);
     assert_eq!(differences(&found), ["column orders.due_on (never made)"]);
 }
+
+/// A model of another table says nothing about this one, and `UserNote` is not `usernote`.
+#[test]
+fn a_name_counts_only_in_the_model_of_its_own_table() {
+    let model = "datasource db {\n provider = \"postgresql\"\n url = env(\"DATABASE_URL\")\n}
+model UserNote {\n id Int @id\n text String\n}\nmodel Shop {\n id Int @id\n color String\n}\n";
+    let made = "create table \"UserNote\" (id int primary key, text text not null);
+create table \"Shop\" (id int primary key, color text not null);";
+    let with = |sql: &str| {
+        let code = format!(
+            "import {{ Pool }} from 'pg';
+const pool = new Pool({{ connectionString: process.env.DATABASE_URL }});
+pool.query(`{sql}`);"
+        );
+        let files = [
+            ("prisma/schema.prisma", model),
+            ("prisma/migrations/20240101000000_a/migration.sql", made),
+            ("src/a.ts", code.as_str()),
+        ];
+        let files = files.map(|(path, text)| (path.to_string(), text.to_string()));
+        compare(&BTreeMap::from([(
+            "shop".to_string(),
+            read(&files, &readers()),
+        )]))
+    };
+    let column = with("update \"UserNote\" set \"color\" = 1");
+    assert_eq!(differences(&column), ["column UserNote.color (never made)"]);
+    let letters = with("select text from UserNote");
+    assert_eq!(letters.differences.len(), 1, "{:?}", letters.not_compared);
+    assert_eq!(with("select text from \"UserNote\"").differences, []);
+}

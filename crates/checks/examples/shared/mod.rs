@@ -132,7 +132,9 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
         let is_wanted = describes_a_database(&path);
         if entry.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
             let bytes = fs::read(entry.path()).unwrap_or_default();
-            let text = match !is_wanted && asks_for_nothing(&path, &bytes) {
+            let makes_one = || makes_a_table(&path, &String::from_utf8_lossy(&bytes));
+            let is_empty = !is_wanted && asks_for_nothing(&path, &bytes) && !makes_one();
+            let text = match is_empty {
                 true => Some(String::new()),
                 false => text_of(bytes).filter(|text| is_wanted || makes_a_table(&path, text)),
             };

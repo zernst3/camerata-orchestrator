@@ -22,7 +22,7 @@ use crate::app_database::settings::{
 };
 use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{is_ecma, At, FileId, Program, Value};
+use crate::client_server::syntax::{is_ecma, plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{plain, ParamRef, Piece, Reader};
 use crate::supabase::config::{project_ids, settings_file};
 use crate::supabase::replay_files::series;
@@ -558,6 +558,9 @@ fn called(program: &Program<'_>, at: At) -> String {
 
 /// Every address the expression at `at` may be.
 fn read(program: &Program<'_>, at: At, found: &mut BTreeSet<Address>, left: usize) {
+    if by_a_helper(program, at, found) {
+        return;
+    }
     for text in Reader::new(program).read(at) {
         match text.as_slice() {
             // `process.env.SUPABASE_URL ?? ""`
@@ -586,6 +589,57 @@ fn read(program: &Program<'_>, at: At, found: &mut BTreeSet<Address>, left: usiz
             }
         }
     }
+}
+
+/// `env("SUPABASE_URL")` of a function that looks into the environment: the setting is the text that
+/// the call gives, and never the name of the parameter. `false` when no part is such a call.
+fn by_a_helper(program: &Program<'_>, at: At, found: &mut BTreeSet<Address>) -> bool {
+    let at = match program.value(at) {
+        Value::Code(value) => value,
+        _ => at,
+    };
+    let Some(module) = program.module(at.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let mut left = vec![at.node];
+    let mut names = Vec::new();
+    while let Some(node) = left.pop() {
+        let node = module.bare(node);
+        if tree.is(node, "binary_expression") {
+            left.extend(
+                ["right", "left"]
+                    .iter()
+                    .filter_map(|side| tree.child(node, side)),
+            );
+            continue;
+        }
+        let arguments = match tree.is(node, "call_expression") {
+            true => module.arguments(node),
+            false => Vec::new(),
+        };
+        let texts = arguments.iter().filter(|one| tree.is(**one, "string"));
+        let mut settings = texts
+            .map(|one| plain_key(tree.text(*one)))
+            .filter(|text| text.contains('_') && is_constant(text));
+        let setting = settings.next().filter(|_| {
+            // A function of a package, as `createClient`, or a list of one's own is no helper.
+            program.callee(At { node, ..at }).is_some()
+        });
+        match (setting, names.is_empty() && left.is_empty()) {
+            (Some(name), _) => names.push(Address::Named(variable(name))),
+            // Nothing else stands beside it.
+            (None, true) => return false,
+            (None, false) => {
+                let one = At { node, ..at };
+                let all = addresses(program, one);
+                names.extend(all.iter().map(|name| Address::Named(variable(name))));
+            }
+        }
+    }
+    let is_one = !names.is_empty();
+    found.extend(names);
+    is_one
 }
 
 /// An address that is put together from texts and variables. `None` for an empty one.
