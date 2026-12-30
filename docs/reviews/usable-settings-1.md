@@ -97,7 +97,7 @@ No verdict, because nothing is marked as ready. The same eleven apps, the 99 pac
 
 **Cause 27 is repaired in all five ways, and no fault got lost for it.** The six controls are still certain. A service is now compared only with the code that its image has, and that also settles a good part of cause 29. Names with the word of a tool have their line or a report (cause 24, open half). The time is the same. The tests were not run here for this look.
 
-**32 new correct small apps for the new rules: 9 are reported.** Three causes, the first is the one to repair:
+**38 new correct small apps for the new rules: 11 are reported.** Three causes, the first is the one to repair:
 
 30. **`_FILE` is looked for as the text `_FILE` alone, and in every file (`stands_alone` in `whole_ends.rs`).** That goes wrong in both directions.
     - *Correct, and reported:* `local f="$1_FILE"` in a start script, because the `1` counts as a letter of the name; `if k.lower().endswith("_file")`; `k.endswith("FILE")`; and a package that does it by itself. `environ.FileAwareEnv()` of `django-environ` reads `NAME_FILE` for every `NAME` (checked in the code of 0.14.0, `fileaware_mapping.py`).
