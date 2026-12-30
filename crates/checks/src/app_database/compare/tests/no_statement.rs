@@ -67,7 +67,13 @@ fn tables_that_the_live_types_lack_too() {
 fn old_types_decide_nothing() {
     let found = with_types(&["customers"], MISSING);
     assert_eq!(differences(&found), Vec::<String>::new());
-    assert_eq!(found.not_compared.len(), 2);
+    // Both are one cause, and it names both.
+    let names: Vec<_> = found
+        .not_compared
+        .iter()
+        .map(|n| n.name.as_deref())
+        .collect();
+    assert_eq!(names, [Some("bills, carts")]);
 }
 
 #[test]

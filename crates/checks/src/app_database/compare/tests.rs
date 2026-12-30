@@ -96,7 +96,9 @@ fn said(one: &Difference) -> String {
 /// The reason why the name is not compared.
 fn reason<'a>(comparison: &'a Comparison, name: &str) -> &'a str {
     let mut all = comparison.not_compared.iter();
-    let found = all.find(|n| n.name.as_deref() == Some(name));
+    // One cause for several tables stands there once, with all of their names.
+    let is_in = |names: &str| names == name || names.split([',', ';']).any(|n| n.trim() == name);
+    let found = all.find(|n| n.name.as_deref().is_some_and(is_in));
     let found = found.unwrap_or_else(|| panic!("{name}: {:?}", comparison.not_compared));
     &found.reason
 }

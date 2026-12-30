@@ -33,7 +33,7 @@ pub(super) fn add(to: &mut Comparison, repos: &BTreeMap<String, RepoDatabase>) {
     to.differences.extend(pass.differences);
     to.not_compared.extend(pass.not_compared);
     without_migrations(&mut to.not_compared, &repos);
-    to.not_compared = super::each_once(std::mem::take(&mut to.not_compared));
+    to.not_compared = super::once::each_once(std::mem::take(&mut to.not_compared));
     to.in_types_only.extend(pass.in_types_only);
 }
 

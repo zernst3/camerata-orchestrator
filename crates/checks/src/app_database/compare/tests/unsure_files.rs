@@ -207,7 +207,7 @@ fn columns_of_models_that_fill_the_database() {
     let names = found.not_compared.iter().filter_map(|n| n.name.as_deref());
     assert!(names
         .into_iter()
-        .any(|name| name == "papers.owner, state" || name == "papers.state, owner"));
+        .any(|name| name.contains("papers.owner, state") || name.contains("papers.state, owner")));
     let found = with("state: text('state')");
     assert_eq!(differences(&found), ["column papers.state (never made)"]);
 }

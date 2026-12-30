@@ -11,12 +11,12 @@ mod behind;
 mod claims;
 mod conflict;
 mod look;
+mod once;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
     Argument, Asks, Comparison, Difference, Does, Fields, Function, InSome, InTypesOnly, LiveName,
@@ -25,6 +25,7 @@ use camerata_api_types::app_database::{
 };
 
 use self::look::{Database, Found, Look, Seen};
+use self::once::each_once;
 use super::sql_files::migration_in_code;
 
 /// So many used tables that no file makes mean that the database is changed outside the files. A
@@ -195,39 +196,6 @@ fn not_covered(
         }
     }
     all
-}
-
-/// The same name that stays open for the same reason stands here once, at its first place, with
-/// how many other places have it.
-fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
-    all.sort();
-    all.dedup();
-    let mut found: Vec<NotCompared> = Vec::with_capacity(all.len());
-    let mut known: HashMap<(String, String, String), usize> = HashMap::new();
-    for one in all {
-        let is_one_cause = one.reason == reasons::KEY_REMOVED
-            || one.reason.starts_with(reasons::NOTHING_IN_SCHEMA);
-        let name = match &one.name {
-            Some(_) if is_one_cause => String::new(),
-            Some(name) => name.clone(),
-            // A repository without schema files is one open question too.
-            None if one.reason == reasons::NO_SCHEMA => String::new(),
-            // So is one function that many queries go through.
-            None if one.reason.starts_with("it is handed to `") => String::new(),
-            None => {
-                found.push(one);
-                continue;
-            }
-        };
-        match known.entry((one.repo.clone(), name, one.reason.clone())) {
-            Entry::Occupied(at) => found[*at.get()].more += 1 + one.more,
-            Entry::Vacant(at) => {
-                at.insert(found.len());
-                found.push(one);
-            }
-        }
-    }
-    found
 }
 
 struct Counted {

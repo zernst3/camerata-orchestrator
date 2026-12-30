@@ -103,7 +103,7 @@ impl Reader for SqlFiles {
             for file in other {
                 made.not_read.push(NotRead {
                     place: top(&file.0),
-                    reason: "a file for another kind of database makes it".to_string(),
+                    reason: OTHER_KIND.to_string(),
                     hides: Hides::Tables(tables_made(&file.1)),
                     more: 0,
                 });
@@ -143,6 +143,9 @@ fn without_a_table(folders: &[String], sql: &[&File]) -> BTreeSet<String> {
         false => changes.cloned().collect(),
     }
 }
+
+/// Why a table of such a file is open.
+pub(super) const OTHER_KIND: &str = "a file for another kind of database makes it";
 
 /// Whether a file beside the migrations is written for another kind of database, as an old dump.
 /// Its tables have the columns of that one.

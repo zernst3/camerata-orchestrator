@@ -199,12 +199,12 @@ In set 5 one app has 25 of the 58 open faults: its files make only 11 of the 23 
 | Set | Apps | Points per app | Median | Points per 100 queries |
 |---|---|---|---|---|
 | The first eleven | 11 | 1.5 | 1 | under 1 |
-| 1 to 3 | 15 | 1.6 | 0 | under 1 |
+| 1 to 3 | 15 | 1.5 | 0 | under 1 |
 | 4 | 13 | 11.5 | 2 | 3.4 |
-| 5 | 13 | 13.4 | 3 | 4.3 |
-| 6 | 16 | 12.1 | 4 | 9.4 |
+| 5 | 13 | 7.5 | 3 | 2.4 |
+| 6 | 16 | 11.7 | 3 | 9.1 |
 
-So the third point of the bar holds on the first 26 apps and not on the new ones. A few apps have most of the points: their files don't make many of the tables they use, or the code puts names together while it runs. See "For the owner".
+So the third point of the bar holds on the first 26 apps and not on the new ones. In each of the new sets three apps have about two thirds of the points or more: their files don't make many of the tables they use, or the code puts names together while it runs. See "For the owner".
 
 **What was repaired, by cause:**
 
@@ -216,7 +216,8 @@ So the third point of the bar holds on the first 26 apps and not on the new ones
 6. **Every form of a row.** What the code does between making a row and the query counts in its order: a new value, a name given later, in one branch, in a loop, under a second name or in a list. A needed column that one written form leaves out is a certain fault when nothing chose the query together with the form: a condition in the insert itself, two rows of one list, or an `if` with both sides and no other query with the same row. Everywhere else it is "can't tell", because `if (isNew) insert(row); else update(row)` is correct. A branch that ends in `return` or `throw` never reaches the query behind it.
 7. **A table or a column that varies:** a list that the code changes is no fixed list, and a condition on the name of the table says which ones are asked.
 8. **Built files** (long lines, made by a tool) are not read, and the coverage line counts them.
-9. **Time:** the class behind a name is looked up once. The largest app went from 120 to 18 seconds.
+9. **One cause is one point.** Several tables that no file makes, names of models without a migration, and tables of one old dump each stand there once, with all their names and the number of places.
+10. **Time:** the class behind a name is looked up once. The largest app went from 120 to 18 seconds.
 
 **Known and still open:** items that are copied out of a parameter (`lines.map((line) => ({ ...line, order_id }))`), a client of a hand-written type, a filter put together as text for `.or()`, MySQL's `delete i from items i`. Each of them is "can't tell" and says why.
 

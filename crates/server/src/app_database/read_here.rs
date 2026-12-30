@@ -73,7 +73,8 @@ mod tests {
         let long_lines = vec![write("d.sql", 10), "gone.sql".to_string()];
         let found = read(root.path(), &[&large, &long_lines]);
         let names: Vec<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
-        assert_eq!(names, ["a.sql", "d.sql"]);
+        // `c.ts` asks for nothing, so it counts as read.
+        assert_eq!(names, ["a.sql", "c.ts", "d.sql"]);
     }
 
     #[test]
@@ -94,6 +95,7 @@ mod tests {
         let found = read(root.path(), &[&beyond, &not_text]);
         let expected = [
             ("schema.ts", "a"),
+            ("page.ts", ""),
             ("setup.ts", "`create table a (id int)`"),
             ("types_db.ts", "type A"),
         ];
