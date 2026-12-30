@@ -256,3 +256,6 @@ pub fn lines_of(side: &RepoCode, pick: impl Fn(&str, &str) -> Vec<usize>) -> Vec
 fn in_words(side: &RepoCode, path: &str, line: usize) -> String {
     format!("`{path}` line {line} in {}", side.repo)
 }
+
+#[cfg(test)]
+mod tests;

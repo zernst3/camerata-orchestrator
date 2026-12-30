@@ -619,6 +619,24 @@ fn a_plain_postgresql_project_needs_an_api_on_top_for_a_fault() {
             "{path}"
         );
     }
+    // Visitors may only read, but a role of the project's own may change the rows: the API may work
+    // as that one, so it stays a fault.
+    let read_only = format!(
+        "{sql}revoke all on public.notes from anon, authenticated;\n\
+         grant select on public.notes to anon;\n"
+    );
+    let own_role = format!("{read_only}grant insert, update on public.notes to app_writer;\n");
+    for (sql, expected) in [(&read_only, "review"), (&own_role, "critical")] {
+        let files = [
+            ("db/migrations/1.sql", sql.as_str()),
+            (
+                "docker-compose.yml",
+                "services:\n  api:\n    image: postgrest/postgrest:v12\n",
+            ),
+        ];
+        let answer = said(&files, RULE_RLS_ENABLED, "public.notes");
+        assert_eq!(answer, expected, "{sql}");
+    }
     // Never switched on is no fault there at all.
     assert_eq!(
         said(

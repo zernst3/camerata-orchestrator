@@ -1307,6 +1307,9 @@ fn AreaButton(choice: AreaChoice, picked: bool, on_pick: Callback<String>) -> El
 }
 
 #[cfg(test)]
+mod toolbar_tests;
+
+#[cfg(test)]
 mod min_width_tests {
     use super::*;
 

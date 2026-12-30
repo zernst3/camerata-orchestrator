@@ -4166,6 +4166,7 @@ mod tests {
     mod fix_rule_places;
     mod places_departing;
     mod related_citation;
+    mod said_in_full;
 
     fn finding(rule_id: &str, path: &str, line: usize, severity: &str) -> Finding {
         Finding {

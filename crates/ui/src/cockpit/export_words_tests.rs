@@ -289,3 +289,107 @@ async fn a_text_being_stored_runs_to_its_end_when_the_button_is_gone() {
         ["The texts of the export: This inspection can only be read."]
     );
 }
+
+/// The window over two texts, just opened, on a page of its own.
+async fn window_open(server: &MockServer) -> Mounted {
+    let mut page = Mounted::mount_app(button);
+    page.click(EXPORT_CONTROL);
+    page.until("the warning", |h| h.contains("export-words-review"))
+        .await;
+    page.click(control::REVIEW);
+    page.until("the window", |h| h.contains(WINDOW_ID)).await;
+    assert_eq!(sent(server).await, vec![]);
+    page
+}
+
+/// Escape and both Close buttons put the window away and accept nothing.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_window_closes_in_every_way_and_accepts_nothing() {
+    let server = server(json(&waiting(&["One compliance."])), json(&waiting(&[]))).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    // The window's buttons without a mark, found by what a press does: two of them close it.
+    let mut closing = 0;
+    let page = window_open(&server).await;
+    let buttons = page.listening("click");
+    for n in 0..buttons {
+        let mut page = window_open(&server).await;
+        page.send_nth("click", n, "");
+        page.pump(100).await;
+        if sent(&server).await.is_empty() && !dioxus_ssr::render(&page.vdom).contains(WINDOW_ID) {
+            closing += 1;
+        }
+        server.reset().await;
+        for (verb, left) in [
+            ("GET", waiting(&["One compliance."])),
+            ("POST", waiting(&[])),
+        ] {
+            Mock::given(method(verb))
+                .and(path(ROUTE))
+                .respond_with(json(&left))
+                .mount(&server)
+                .await;
+        }
+    }
+    // The cross, Close, and "Export anyway" on the warning behind the window.
+    assert_eq!(closing, 3);
+    let mut page = window_open(&server).await;
+    page.send_nth("keydown", 0, "a");
+    page.pump(50).await;
+    assert!(dioxus_ssr::render(&page.vdom).contains(WINDOW_ID));
+    page.send_nth("keydown", 0, "Escape");
+    page.until("the window to close", |h| !h.contains(WINDOW_ID))
+        .await;
+    assert_eq!(sent(&server).await, vec![]);
+}
+
+/// Accept takes the one text it stands under, and Escape in the text box leaves the box and not
+/// the window.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn accept_takes_one_text_and_escape_leaves_the_box_alone() {
+    let texts = ["One compliance.", "Two compliance."];
+    let server = server(json(&waiting(&texts)), json(&waiting(&texts[..1]))).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = window_open(&server).await;
+    page.click(control::EDIT);
+    page.until("the text box", |h| h.contains("export-words-input"))
+        .await;
+    page.send_nth("keydown", page.listening("keydown") - 1, "Escape");
+    let html = page
+        .until("the box to go", |h| !h.contains("export-words-input"))
+        .await;
+    assert!(html.contains(WINDOW_ID), "the window stays: {html}");
+    page.click_nth_last(control::ACCEPT, 0);
+    page.until("one text left", |h| h.matches("<mark").count() == 1)
+        .await;
+    let accepted = sent(&server).await.remove(0).texts;
+    assert_eq!(accepted.len(), 1);
+    assert!(texts.contains(&accepted[0].shown.as_str()) && accepted[0].new.is_none());
+}
+
+/// Save is for a changed text: with the same words, or none, there is nothing to store, and the
+/// place would count as looked at.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn save_is_off_until_the_text_says_something_else() {
+    let server = server(json(&waiting(&["One compliance."])), json(&waiting(&[]))).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = window_open(&server).await;
+    page.click(control::EDIT);
+    page.until("the text box", |h| h.contains("export-words-input"))
+        .await;
+    for (text, off) in [
+        ("One compliance.", true),
+        (" One compliance. ", true),
+        ("  ", true),
+        ("One review.", false),
+    ] {
+        page.type_text(control::INPUT, text);
+        page.pump(100).await;
+        let html = dioxus_ssr::render(&page.vdom);
+        let save = &html[html.find("export-words-save").expect("Save")..];
+        let save = &save[..save.find('>').expect("its end")];
+        assert_eq!(save.contains("disabled"), off, "{text:?}: {save}");
+    }
+}

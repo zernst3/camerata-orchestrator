@@ -2162,3 +2162,34 @@ fn only_a_made_up_ai_name_says_that_a_model_wrote_the_row() {
     // Judged by the reviewer only: no deterministic tier in the ledger, so a model wrote it.
     assert!(!is_deterministic(&row_of(library_rule), &BTreeSet::new()));
 }
+
+/// Dependencies and runtimes are judged by their own passes and by nothing else, so such a row is
+/// no text of a model, also when the ledger does not list its rule.
+#[test]
+fn a_row_of_a_dependency_or_a_runtime_is_no_text_of_a_model() {
+    let nothing = BTreeSet::new();
+    for rule in [
+        crate::dep_audit::DEP_AUDIT_RULE_ID,
+        crate::runtime_audit::EOL_RULE_ID,
+        crate::runtime_audit::VULN_RULE_ID,
+    ] {
+        let row = Finding {
+            rule_id: rule.to_string(),
+            ..model_row("package.json", 1, "\"node\": \"14\"")
+        };
+        let unmarked = Finding {
+            captures: Default::default(),
+            ..row.clone()
+        };
+        assert!(is_deterministic(&unmarked, &nothing), "{rule}");
+        let mut by_model = unmarked;
+        by_model.captures.insert(
+            crate::onboard::PRODUCED_TIER_CAPTURE.to_string(),
+            "semantic".to_string(),
+        );
+        assert!(
+            !is_deterministic(&by_model, &nothing),
+            "{rule}: a model wrote it"
+        );
+    }
+}

@@ -110,6 +110,57 @@ class B extends A { constructor(public re: any) { super(); } }
     assert_eq!(file.exec_receiver(RULE, 1), None, "{child}");
 }
 
+/// One condition less, and each of these would pass for a regular expression or a database.
+#[test]
+fn a_name_that_only_partly_stands_for_a_search_answers_nothing() {
+    assert_all(
+        None,
+        &[
+            "RegExp.prototype.execSync = execSync;\nfunction f(q) { /a/.execSync(q); } // <-",
+            "function f({ re = /a/ }, q) { re.exec(q); } // <-",
+            "for (RegExp of [Shell]) {}\nfunction f(q) { new RegExp('a').exec(q); } // <-",
+            "function f(q) { for (let re of [/a/]) { re.exec(q); } } // <-",
+            "function f(q) { for (const re in [/a/]) { re.exec(q); } } // <-",
+            "function f(q) { for (const { re } of [/a/]) { re.exec(q); } } // <-",
+            "function f(q) { use([/a/], (re) => re.exec(q)); } // <-",
+            "function f(q) { [/a/].some(use, (re) => re.exec(q)); } // <-",
+            "const N = use({ a: /a/ });\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/ };\nfunction f(q) { M.N.a.exec(q); } // <-",
+            "let N = { a: /a/ };\nfor (N of [cp]) {}\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/, get a() { return cp; } };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/, get 'a'() { return cp; } };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/, get ['a']() { return cp; } };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/, 'a'() { return cp; } };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const a = cp;\nconst N = { a: /a/, a };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const Database = require('better-sqlite3');\nlet db = new Database('a');\nfor (db of [cp]) {}\nfunction f(q) { db.exec(q); } // <-",
+            // The other call on the line is a command under a name that does not say so.
+            "import go from 'execa';\nfunction f(q) { go(/a/.exec(q)[0]); } // <-",
+            "import { exec as go } from './tools';\nfunction f(q) { go(/a/.exec(q)[0]); } // <-",
+            "const { go } = require('shelljs');\nfunction f(q) { go(/a/.exec(q)[0]); } // <-",
+            "tools.go += exec;\nfunction f(q) { tools.go(/a/.exec(q)[0]); } // <-",
+        ],
+    );
+    assert_all(
+        Some(ExecReceiver::RegularExpression),
+        &[
+            // The same with nothing in doubt.
+            "function f(q) { for (const re of [/a/]) { re.exec(q); } } // <-",
+            "const N = { a: /a/, b };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/, get b() { return cp; } };\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/ };\nuse({ a: cp });\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/ };\nObject.assign(M, { b: cp });\nfunction f(q) { N.a.exec(q); } // <-",
+            "Object.assign(M, { b: 1 });\nfunction f(q) { /a/.exec(q); } // <-",
+        ],
+    );
+    let is_regex = |source: &str| FileText::new("src/a.ts", source).exec_receiver(RULE, 2);
+    let typed = "function f(q: string, re: RegExp) { re.exec(q); }";
+    let regex = Some(ExecReceiver::RegularExpression);
+    assert_eq!(is_regex(&format!("interface Other {{}}\n{typed}")), regex);
+    assert_eq!(is_regex(&format!("type RegExp = Shell;\n{typed}")), None);
+    let kept = "class A { constructor(public other: any) {} re = /a/;\n m(q: string) { this.re.exec(q); } }";
+    assert_eq!(is_regex(kept), regex);
+}
+
 /// `find("a")` of a list of jobs is no `find` of a database.
 #[test]
 fn a_find_by_a_text_is_no_query() {

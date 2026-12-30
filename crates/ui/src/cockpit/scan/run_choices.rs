@@ -201,4 +201,34 @@ mod tests {
         assert!(html.contains(&format!("Shown: {both}")), "{html}\n{both}");
         assert!(html.contains(&format!("Kept: {both}")), "{html}\n{both}");
     }
+
+    /// Every choice that was made on the screen counts, and no other: one that is forgotten here
+    /// is a run with other checks or another limit than the reviewer sees.
+    #[test]
+    fn each_choice_that_was_made_is_kept_and_only_that_one() {
+        let kept = RunChoices {
+            spend_limit: "20".to_string(),
+            ..RunChoices::default()
+        };
+        let changes: [fn(&mut RunChoices); 5] = [
+            |c| c.checks = ChecksToRun::DeterministicOnly,
+            |c| c.mode = Some("hygiene".to_string()),
+            |c| c.full = !c.full,
+            |c| c.spend_limit = "7".to_string(),
+            |c| c.deep = !c.deep,
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            let before = RunChoices::default();
+            let mut now = before.clone();
+            change(&mut now);
+            let mut expected = kept.clone();
+            change(&mut expected);
+            assert_ne!(expected, kept, "choice {n} changes something");
+            let mut after = kept.clone();
+            Made::default()
+                .and_between(&before, &now)
+                .over(&mut after, now);
+            assert_eq!(after, expected, "choice {n}");
+        }
+    }
 }

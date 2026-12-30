@@ -504,6 +504,14 @@ impl<'m, 's: 'm> File<'m, 's> {
                         // `...more`, `[name]: x` and a text as a key may set this one too.
                         ("pair", _) | ("spread_element", _) => return false,
                         _ if self.text(part) == key => return false,
+                        // `get a() { ... }` behind `a: /x/` takes its place, and so may one whose
+                        // name is a text or is worked out (`get 'a'()`, `get ['a']()`).
+                        _ if tree.child(part, "name").is_some_and(|n| {
+                            self.text(n) == key || !tree.is(n, "property_identifier")
+                        }) =>
+                        {
+                            return false
+                        }
                         _ => {}
                     }
                 }

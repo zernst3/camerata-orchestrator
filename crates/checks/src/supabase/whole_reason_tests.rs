@@ -766,6 +766,8 @@ fn a_function_that_only_names_the_caller_itself_is_not_quiet() {
         "p_token <> current_setting('app.hook')",
         "p_token is null or p_token <> current_setting('app.hook')",
         "not exists (select 1 from public.hooks where id = p_id and token = p_token)",
+        // The caller does not decide the other half.
+        "now() > '2020-01-01' and p_token <> current_setting('app.hook')",
     ]
     .map(|condition| (condition, secret(condition)));
     all(&PrivilegedFunctionNoAuthzChecker, "quiet", &stops);

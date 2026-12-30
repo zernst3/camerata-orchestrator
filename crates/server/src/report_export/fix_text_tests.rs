@@ -1074,7 +1074,8 @@ const EXPECTED_CORPUS_TEXTS: usize = 872;
 /// 38 since the eight fixes of the client package: `package_fixes_tests` holds one.
 /// 39 since their review: one more row there carries a fix text.
 /// 40 since #1839: `app_server/earlier/tests.rs` holds one ("Make the two sides agree.").
-const EXPECTED_FIXTURE_TEXTS: usize = 40;
+/// 41 since the tests of December 29: `xlsx_export/tests/said_in_full.rs` holds one.
+const EXPECTED_FIXTURE_TEXTS: usize = 41;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

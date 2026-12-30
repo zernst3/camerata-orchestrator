@@ -151,6 +151,26 @@ mod tests {
             "Why it stands here: its severity is critical and, as the code reads, nobody has to \
              sign in to use it."
         );
+        let said = |finding: Finding, severity: &str| Urgency::of(&finding, severity).reason();
+        assert_eq!(
+            said(
+                row(
+                    "AI-ACCESS",
+                    "The amount is trusted, only if the flag is on."
+                ),
+                "medium"
+            ),
+            "Why it stands here: its severity is medium. Something else has to be true first, as \
+             its text says."
+        );
+        let unsure = Finding {
+            needs_review: true,
+            ..row("AI-ACCESS", "The amount is trusted.")
+        };
+        assert_eq!(
+            said(unsure, "high"),
+            "Why it stands here: its severity is high. The review was not sure of it."
+        );
         // A row that records no caller says nothing of one.
         assert_eq!(
             critical("SYN-A-1", "x").reason(),

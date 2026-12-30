@@ -178,6 +178,103 @@ fn a_convention_no_row_records_any_more_is_not_clean() {
     assert_eq!(kept.open(), None);
 }
 
+/// The review of the changed files stopped before it began: what the earlier one said of the other
+/// files does not make the rule clean.
+#[test]
+fn a_rule_whose_changed_files_were_not_reviewed_is_not_clean() {
+    let stopped = RuleJudgment {
+        skip_reason: Some("the inspection reached its spending limit".to_string()),
+        ..RuleJudgment::default()
+    };
+    for earlier in [ran(), not_a_problem(), partly()] {
+        let entry = after(&earlier, &stopped);
+        assert!(!entry.ran, "{earlier:?}");
+        assert_eq!(entry.skip_reason, stopped.skip_reason, "{earlier:?}");
+        assert!(!entry.verified_clean(), "{earlier:?}");
+        assert!(entry.not_checked_in_full(), "{earlier:?}");
+    }
+}
+
+/// Only a rule that was looked at in the whole repository can be "looked at and not clean".
+#[test]
+fn a_gap_in_the_check_is_never_looked_at_and_not_clean() {
+    let whole = || after(&ran(), &not_a_problem());
+    assert!(whole().looked_at_and_not_clean());
+    let with = |change: fn(&mut RuleLedgerEntry)| {
+        let mut entry = whole();
+        change(&mut entry);
+        entry.looked_at_and_not_clean()
+    };
+    assert!(!with(|e| e.ran = false));
+    assert!(!with(|e| e.partial_reason = Some("no answer".to_string())));
+    assert!(!with(
+        |e| e.unfinished_check = Some("ended early".to_string())
+    ));
+    assert!(!with(|e| e.not_applicable = true));
+    assert!(!with(|e| e.carried = RuleJudgment::not_recorded().carried));
+    // Clean is not "not clean".
+    assert!(!with(|e| e.judged_not_a_problem = false));
+}
+
+/// A judgment on a rule the new run has no entry for, and on one of our own check.
+#[test]
+fn a_carried_judgment_says_why_a_rule_did_not_run_and_never_unsays_a_check() {
+    let mut ledger = ScanLedger::new();
+    ledger.carry_judgment(REPO, RULE, &no_files(), None);
+    let entry = ledger.rule_for_repo(RULE, REPO).unwrap();
+    assert_eq!(entry.skip_reason.as_deref(), Some(NO_FILES));
+    assert_eq!((entry.files_evaluated, entry.findings_emitted), (0, 0));
+
+    let mut ledger = ScanLedger::new();
+    let own = Some("the check was switched off".to_string());
+    ledger.record_rule(REPO, RULE, RuleTier::Semantic, false, own.clone(), 0, 0);
+    ledger.carry_judgment(REPO, RULE, &no_files(), None);
+    assert_eq!(ledger.rule_for_repo(RULE, REPO).unwrap().skip_reason, own);
+
+    for (judgment, model) in [(no_files(), false), (ran(), true)] {
+        let mut ledger = ScanLedger::new();
+        ledger.record_rule(REPO, RULE, RuleTier::Architectural, true, None, 5, 0);
+        ledger.carry_judgment(REPO, RULE, &judgment, None);
+        let entry = ledger.rule_for_repo(RULE, REPO).unwrap();
+        assert!(entry.ran, "{judgment:?}");
+        assert_eq!(entry.skip_reason, None, "{judgment:?}");
+        assert_eq!(entry.model_took_part, Some(model), "{judgment:?}");
+    }
+}
+
+/// A rule nobody gave a reason for says that much; a check of our own has none to give for the
+/// model.
+#[test]
+fn a_judgment_of_a_rule_that_did_not_run_keeps_a_reason() {
+    let of = |tier| {
+        let mut ledger = ScanLedger::new();
+        ledger.record_rule(REPO, RULE, tier, false, None, 0, 0);
+        RuleJudgment::of(ledger.rule_for_repo(RULE, REPO).unwrap()).skip_reason
+    };
+    let unsaid = crate::scan_ledger::NOT_RUN_PLACEHOLDER;
+    assert_eq!(of(RuleTier::Semantic).as_deref(), Some(unsaid));
+    assert_eq!(of(RuleTier::Architectural), None);
+}
+
+/// Two repositories whose judgments come from two inspections: the rule names neither commit.
+#[test]
+fn a_rule_over_all_repositories_names_a_commit_only_when_it_is_the_same() {
+    let whole = |second: &str| {
+        let mut ledger = ScanLedger::new();
+        ledger.carry_judgment(REPO, RULE, &not_applicable(), Some("first"));
+        ledger.carry_judgment(
+            "acme/lib",
+            RULE,
+            &RuleJudgment::not_recorded(),
+            Some(second),
+        );
+        ledger.rule(RULE).unwrap().carried.clone().unwrap()
+    };
+    assert_eq!(whole("first").from.as_deref(), Some("first"));
+    assert_eq!(whole("second").from, None);
+    assert_eq!(whole("second").open, Some(CarriedOpen::NotRecorded));
+}
+
 /// A judgment carried on twice names the commit it was made at.
 #[test]
 fn a_judgment_keeps_the_commit_it_was_made_at() {

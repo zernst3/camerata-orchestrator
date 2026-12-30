@@ -226,6 +226,46 @@ impl Mounted {
         }
     }
 
+    /// How many elements listen for `event`, for one that carries no mark ([`Self::send_nth`]).
+    pub(crate) fn listening(&self, event: &str) -> usize {
+        let all = self.listeners.borrow();
+        all.iter().filter(|(name, _)| name == event).count()
+    }
+
+    /// Send `event` to the `n`th element that listens for it, in the order they were drawn: a
+    /// button without a mark, a choice or a field (`value` is what was picked or typed, or the key pressed).
+    pub(crate) fn send_nth(&self, event: &str, n: usize, value: &str) {
+        let id = self
+            .listeners
+            .borrow()
+            .iter()
+            .filter(|(name, _)| name == event)
+            .nth(n)
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("only {} listen for {event}", self.listening(event)));
+        let data: Box<dyn std::any::Any> = if event == "click" {
+            Box::new(dioxus::html::SerializedMouseData::default())
+        } else if event == "keydown" {
+            Box::new(dioxus::html::SerializedKeyboardData::new(
+                value.parse().expect("a key"),
+                Code::Unidentified,
+                dioxus::html::Location::Standard,
+                false,
+                Modifiers::empty(),
+                false,
+            ))
+        } else {
+            Box::new(dioxus::html::SerializedFormData::new(
+                value.to_string(),
+                Vec::new(),
+            ))
+        };
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        self.vdom
+            .runtime()
+            .handle_event(event, dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
     /// Click the most recently drawn element with the mark `mark`.
     pub(crate) fn click(&self, mark: &str) {
         self.click_nth_last(mark, 0);

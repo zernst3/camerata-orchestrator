@@ -21,13 +21,13 @@ impl Page {
     }
 
     /// Press `key` with the table in focus.
-    async fn key(&mut self, key: &str) {
+    pub(super) async fn key(&mut self, key: &str) {
         let table = *self.page.keyed_regions().first().expect("the table");
         self.page.press_key(table, Key::Character(key.to_string()));
         self.page.pump(200).await;
     }
 
-    async fn press(&mut self, mark: &str) {
+    pub(super) async fn press(&mut self, mark: &str) {
         self.page.click(mark);
         self.page.pump(150).await;
     }
@@ -63,7 +63,7 @@ impl Page {
         assert_eq!((marks, group_pane, row_pane), want, "after {after}");
     }
 
-    fn area_buttons(&self) -> Vec<String> {
+    pub(super) fn area_buttons(&self) -> Vec<String> {
         let index = TreeIndex::new(&dataset_base().tree);
         index.roots().map(|n| n.id.clone()).collect()
     }

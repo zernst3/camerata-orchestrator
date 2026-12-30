@@ -30,6 +30,7 @@ use crate::click_harness::Mounted;
 use crate::cockpit::site_detail::{DEBT_BUCKET, MOVE_TO_UNRESOLVED};
 use crate::cockpit::stack::StackSlot;
 
+mod answers;
 mod around;
 mod cards;
 mod in_hand;

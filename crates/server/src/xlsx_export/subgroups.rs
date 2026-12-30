@@ -1933,3 +1933,6 @@ pub(crate) fn pdf_sections(
         critical_first,
     }
 }
+
+#[cfg(test)]
+mod tests;

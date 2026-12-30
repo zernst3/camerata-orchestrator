@@ -990,6 +990,60 @@ mod kept_own {
         assert!(!html.contains(NODE_APPLY_KEPT_ID), "{html}");
     }
 
+    /// Cancel under the named rows takes the names away and leaves every decision and the offer.
+    #[tokio::test]
+    async fn cancel_puts_the_named_rows_away_and_applies_nothing() {
+        OFFER.with(|o| {
+            *o.borrow_mut() = Some(KeptOffer {
+                seen: Vec::new(),
+                decision_id: "dec-000009".to_string(),
+                count: 1,
+                major: vec![MajorRow {
+                    site_key: "k".to_string(),
+                    severity: "critical".to_string(),
+                    rule_id: "SEC-1".to_string(),
+                    place: "src/a.rs:3".to_string(),
+                    headline: "A secret in the code".to_string(),
+                }],
+                rows: Vec::new(),
+            })
+        });
+        APPLIED.with(|a| a.borrow_mut().clear());
+        DISMISSED.with(|d| *d.borrow_mut() = 0);
+        let mut page = crate::click_harness::Mounted::mount_app(|| rsx! { OfferApp {} });
+        let before = page.listening("click");
+        page.click(OFFER_APPLY_KEPT_ID);
+        page.until("the row is named", |h| h.contains("SEC-1 at src/a.rs:3"))
+            .await;
+        assert_eq!(page.listening("click"), before + 2, "Replace and Cancel");
+        page.send_nth("click", before + 1, "");
+        page.until("the names are away", |h| !h.contains("SEC-1 at src/a.rs:3"))
+            .await;
+        assert!(APPLIED.with(|a| a.borrow().is_empty()));
+        assert_eq!(DISMISSED.with(|d| *d.borrow()), 0, "the offer stays");
+    }
+
+    /// The bar about a row of its own: one button leads there, the other puts the bar away.
+    #[test]
+    fn the_two_buttons_of_the_bar_about_an_open_row_do_not_change_places() {
+        thread_local! {
+            static PRESSED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+        }
+        fn app() -> Element {
+            rsx! {
+                LeftOpenBar {
+                    line: "One place is open.",
+                    on_open: Callback::new(|()| PRESSED.with(|p| p.borrow_mut().push("open"))),
+                    on_dismiss: Callback::new(|()| PRESSED.with(|p| p.borrow_mut().push("later"))),
+                }
+            }
+        }
+        let page = crate::click_harness::Mounted::mount_app(app);
+        page.click(LEFT_OPEN_LATER);
+        page.click(LEFT_OPEN_GO);
+        assert_eq!(PRESSED.with(|p| p.borrow().clone()), vec!["later", "open"]);
+    }
+
     #[test]
     fn the_offer_after_a_group_decision_applies_or_dismisses() {
         OFFER.with(|o| {

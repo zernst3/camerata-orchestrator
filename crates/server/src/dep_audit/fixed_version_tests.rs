@@ -105,6 +105,66 @@ fn another_package_or_ecosystem_of_the_advisory_is_never_read() {
     assert_eq!(fixed(affected, "vite", "npm", "5.4.19"), within("5.4.21"));
 }
 
+/// Read as the package's own, the other entry would hold every version up to 9.0.0 and push the
+/// answer there.
+#[test]
+fn the_range_of_another_package_never_moves_the_fixed_version() {
+    let own = || {
+        entry(
+            "a",
+            "npm",
+            json!([{"introduced": "5.0.0"}, {"fixed": "5.4.21"}]),
+        )
+    };
+    for (name, ecosystem) in [("a-plus", "npm"), ("a", "crates.io"), ("A", "npm")] {
+        let other = entry(
+            name,
+            ecosystem,
+            json!([{"introduced": "0"}, {"fixed": "9.0.0"}]),
+        );
+        assert_eq!(
+            fixed(json!([other, own()]), "a", "npm", "5.4.19"),
+            within("5.4.21"),
+            "{name} {ecosystem}"
+        );
+    }
+    // These registries take both spellings for one package.
+    for (name, asked, ecosystem) in [
+        ("Newtonsoft.Json", "newtonsoft.json", "NuGet"),
+        ("Acme/Tool", "acme/tool", "Packagist"),
+        ("a", "a", "npm:registry"),
+    ] {
+        let events = json!([{"introduced": "0"}, {"fixed": "9.0.1"}]);
+        let affected = json!([entry(name, ecosystem, events)]);
+        assert_eq!(
+            fixed(affected, asked, ecosystem, "9.0.0"),
+            within("9.0.1"),
+            "{ecosystem}"
+        );
+    }
+}
+
+#[test]
+fn a_range_that_names_no_start_affects_every_version_before_its_end() {
+    let affected = || json!([entry("a", "npm", json!([{"fixed": "1.2.0"}]))]);
+    assert_eq!(fixed(affected(), "a", "npm", "1.1.0"), within("1.2.0"));
+    assert_eq!(
+        fixed(affected(), "a", "npm", "1.2.0"),
+        FixedVersion::NoneYet
+    );
+}
+
+/// The fixed version of one range is inside another that has no end: no version is free of the
+/// problem, and the client is not sent to one that still has it.
+#[test]
+fn a_fixed_version_inside_a_range_without_an_end_is_never_named() {
+    let affected = json!([
+        entry("a", "npm", json!([{"introduced": "0"}, {"fixed": "2.0.0"}])),
+        entry("a", "npm", json!([{"introduced": "1.5.0"}])),
+    ]);
+    assert_eq!(fixed(affected, "a", "npm", "1.0.0"), FixedVersion::NoneYet);
+}
+
 #[test]
 fn a_version_outside_every_range_gets_the_smallest_fixed_version_above_it() {
     let affected = json!([
@@ -395,6 +455,24 @@ fn the_row_states_the_version_in_its_text_its_fix_and_its_owner() {
     assert_eq!(none.captures[AFFECTED_CAPTURE], "npm;0..=2.0.0");
 }
 
+/// A patch exists and its version cannot be read. The row must not say that there is none.
+#[test]
+fn a_row_whose_fixed_version_cannot_be_read_never_says_that_no_patch_exists() {
+    let odd = json!([entry(
+        "a",
+        "npm",
+        json!([{"introduced": "0"}, {"fixed": "next"}])
+    )]);
+    let f = row(odd, ("a", "1.0.0"), "GHSA-3");
+    assert_eq!(stated(&f), FixedVersion::Unknown);
+    assert!(f.detail.contains(UNKNOWN_CLAUSE), "{}", f.detail);
+    assert!(!f.detail.contains("no patched version"), "{}", f.detail);
+    assert_eq!(
+        ownership_of(&f.rule_id, &f.captures),
+        Ownership::ClientOwned
+    );
+}
+
 #[test]
 fn several_advisories_lead_to_the_one_version_that_none_of_them_affects() {
     let need = |affected: serde_json::Value| {
@@ -455,6 +533,9 @@ fn a_saved_version_that_is_no_update_is_taken_away_and_nothing_false_is_said() {
         f.detail.push_str(". A note after it.");
         assert!(correct_saved(&mut f), "{coord}");
         assert_eq!(stated(&f), FixedVersion::Unknown, "{coord}");
+        let package = coord.split('@').next().unwrap();
+        assert_eq!(f.fix_specific, Some(unknown_action(package)));
+        assert!(unknown_action(package).contains(package));
         let text = format!("{} {}", f.detail, f.fix_specific.clone().unwrap());
         assert!(!text.contains(&format!("fixed in {fixed}")), "{text}");
         assert!(!text.contains("no patched version"), "{text}");

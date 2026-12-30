@@ -1103,7 +1103,7 @@ impl<'s> File<'s> {
             if scope == tree.root() {
                 return None;
             }
-            is_first = is_first && is_comprehension(tree.kind(scope));
+            is_first = is_first && self.is_walked_over_first(node, scope);
             scope = tree.scope(scope);
         }
     }
@@ -1120,6 +1120,24 @@ impl<'s> File<'s> {
             node = tree.parent(node);
         }
         tree.field(node) != "body"
+    }
+
+    /// Whether `node` stands in what the first loop of a comprehension walks over. Python reads
+    /// that part outside the comprehension, so there alone the names of a class are seen.
+    fn is_walked_over_first(&self, node: NodeId, scope: NodeId) -> bool {
+        let tree = &self.tree;
+        let walked = Some(scope)
+            .filter(|s| is_comprehension(tree.kind(*s)))
+            .and_then(|s| tree.child_of_kind(s, "for_in_clause"))
+            .and_then(|first| tree.child(first, "right"));
+        let mut at = node;
+        while at != scope && at != tree.root() {
+            if Some(at) == walked {
+                return true;
+            }
+            at = tree.parent(at);
+        }
+        false
     }
 
     fn is_own_parameter(&self, node: NodeId, scope: NodeId) -> bool {
@@ -1638,6 +1656,65 @@ mod tests {
         let (program, unread) = PythonProgram::read(&files, |p| !p.starts_with("tests/"));
         assert_eq!(unread, Unread::from([("a.py".to_string(), DAMAGED)]));
         assert_eq!(program.files().count(), 2);
+    }
+
+    /// The name of a loop inside brackets is another one than the file's.
+    #[test]
+    fn a_name_inside_a_comprehension_is_its_own() {
+        for brackets in ["[x for x in y]", "{x for x in y}", "list(x for x in y)"] {
+            let source = format!("x = 1\n{brackets}\nshow(x)");
+            assert_eq!(value_of(&source), "a.py:1 1", "{brackets}");
+            let source = format!("x = 1\n{}", brackets.replacen('x', "show(x)", 1));
+            assert_eq!(value_of(&source), "?", "{source}");
+        }
+    }
+
+    /// Python hides the names of a class from a comprehension in it, but for what its first loop
+    /// walks over.
+    #[test]
+    fn a_comprehension_does_not_see_the_names_of_its_class() {
+        let class = |line: &str| format!("x = 2\nclass A:\n    x = 1\n    y = {line}");
+        assert_eq!(value_of(&class("[show(x) for i in z]")), "a.py:1 2");
+        assert_eq!(
+            value_of(&class("[[show(x) for j in z] for i in z]")),
+            "a.py:1 2"
+        );
+        assert_eq!(value_of(&class("[i for i in show(x)]")), "a.py:3 1");
+        let inner = "[i for i in [j for j in show(x)]]";
+        assert_eq!(value_of(&class(inner)), "a.py:3 1");
+        assert_eq!(value_of(&class("show(x)")), "a.py:3 1");
+    }
+
+    /// Only a text of an `Enum` is its own `value`.
+    #[test]
+    fn a_part_of_a_plain_value_is_not_the_value() {
+        assert_eq!(value_of("X = 'a'\nshow(X.value)"), "a.py:1 'a'");
+        assert_eq!(value_of("X = 'a'\nshow(X.upper)"), "?");
+        assert_eq!(value_of("X = 1\nshow(X.value)"), "?");
+    }
+
+    /// A file beside another one is no part of it, and a folder of the repository that does not
+    /// hold the name is no package from outside.
+    #[test]
+    fn a_file_is_found_only_in_the_package_that_holds_it() {
+        let show = ("main.py", "import shop\nshow(shop.tax)");
+        let package = [show, ("shop/__init__.py", ""), ("shop/tax.py", "")];
+        assert_eq!(value_in(&package), "file shop/tax.py");
+        assert_eq!(value_in(&[show, ("shop.py", ""), ("tax.py", "")]), "?");
+        let missing = ("main.py", "import shop.price\nshow(shop.price)");
+        assert_eq!(value_in(&[missing, ("shop/__init__.py", "")]), "?");
+        assert_eq!(value_in(&[missing]), "outside shop.price");
+    }
+
+    /// `o.x = 1` in a method sets something of `o`, and in a plain function of nobody's class.
+    #[test]
+    fn only_the_first_parameter_of_a_method_is_the_object() {
+        let class = |body: &str| format!("class A:\n    def f(self, o):\n        {body}\n");
+        let of = |body: &str| value_of(&format!("{}show(A().x)", class(body)));
+        assert_eq!(of("self.x = 1"), "a.py:3 1");
+        assert_eq!(of("o.x = 1"), "?");
+        assert_eq!(of("o().x = 1"), "?");
+        assert_eq!(value_of("def f(a):\n    a.x = 1\n    show(a.x)"), "?");
     }
 
     #[test]
