@@ -40,6 +40,7 @@ mod handed_inside_an_object;
 mod handed_out;
 mod held_against_a_sum;
 mod helpers;
+mod in_a_circle;
 mod inner;
 mod inside;
 mod insists;

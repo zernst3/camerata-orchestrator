@@ -4,7 +4,7 @@
 mod lists;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use super::dicts::{bare, dict, made_texts, members, outside};
@@ -18,7 +18,9 @@ use crate::tool_ends::names::{Decides, Names};
 /// Conditions and statements put into one another.
 const MAX_INNER: usize = 40;
 /// Functions that call one another.
-const MAX_CALLS: usize = 6;
+const MAX_CALLS: usize = 16;
+/// Functions asked for one place, those that are asked again included.
+const MAX_ASKED: usize = 400;
 
 pub(super) struct Flow<'a, 'p, 's> {
     pub(super) program: &'a PythonProgram<'s>,
@@ -33,6 +35,12 @@ pub(super) struct Flow<'a, 'p, 's> {
     given: RefCell<HashMap<At, bool>>,
     kept: Kept,
     calls: Cell<usize>,
+    /// The functions asked for the place at hand.
+    asked: Cell<usize>,
+    /// The functions whose names are being looked for, the outermost first.
+    open: RefCell<Vec<At>>,
+    /// The outermost of them that the question at hand came back to.
+    back_to: Cell<usize>,
     /// Whether the question at hand went through more functions than are followed.
     is_cut: Cell<bool>,
 }
@@ -57,6 +65,9 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             given: RefCell::default(),
             kept: Kept::default(),
             calls: Cell::new(0),
+            asked: Cell::new(0),
+            open: RefCell::default(),
+            back_to: Cell::new(usize::MAX),
             is_cut: Cell::new(false),
         }
     }
@@ -104,7 +115,18 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             .is_some_and(|tree| is_inline(tree, function.node) && !self.is_given_a_call(function))
             || (self.program.function_of(function).is_some()
                 && self.program.class_of_method(function).is_none()
-                && self.roles.callers(function).is_empty())
+                && self.is_not_called(function))
+    }
+
+    /// Whether nothing calls a function, or only the function itself.
+    fn is_not_called(&self, function: At) -> bool {
+        let Some(tree) = self.program.tree(function.file) else {
+            return false;
+        };
+        let (start, end) = tree.span(function.node);
+        self.roles.callers(function).iter().all(|call| {
+            call.file == function.file && (start..end).contains(&tree.span(call.node).0)
+        })
     }
 
     /// Whether a function that is written as an argument gets a tool call from the code it is given
@@ -177,7 +199,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
 
     /// Keep what was found, unless the functions around went too deep to say all.
     fn keep(&self, known: &RefCell<HashMap<At, Rc<Names>>>, at: At, found: &Rc<Names>) {
-        if !self.is_cut.get() {
+        if !self.is_cut.get() && self.back_to.get() == usize::MAX {
             known.borrow_mut().insert(at, Rc::clone(found));
         }
     }
@@ -214,12 +236,23 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         if let Some(known) = self.kept.called.borrow().get(&function) {
             return Rc::clone(known);
         }
-        if self.calls.get() >= MAX_CALLS {
+        // Functions that call each other in a circle bring no new name.
+        let back = self.open.borrow().iter().position(|one| *one == function);
+        if let Some(back) = back {
+            self.back_to.set(self.back_to.get().min(back));
+            return Rc::new(Names::none());
+        }
+        let own = self.calls.get();
+        let asked = if own == 0 { 0 } else { self.asked.get() };
+        self.asked.set(asked + 1);
+        if own >= MAX_CALLS || asked >= MAX_ASKED {
             self.is_cut.set(true);
             return Rc::new(Names::all());
         }
         let is_cut = self.is_cut.replace(false);
-        self.calls.set(self.calls.get() + 1);
+        let around = self.back_to.replace(usize::MAX);
+        self.calls.set(own + 1);
+        self.open.borrow_mut().push(function);
         let mut found = self.tables.borrow().get(&function).cloned();
         let is_inner = self.is_inner(function);
         for call in self.roles.callers(function) {
@@ -237,7 +270,15 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                 found = Some(found.map_or_else(|| Names::clone(&names), |found| found.or(&names)));
             }
         }
-        self.calls.set(self.calls.get() - 1);
+        self.calls.set(own);
+        self.open.borrow_mut().pop();
+        let back = self.back_to.get();
+        // Only its own circle calls it, so who starts it is not shown.
+        let is_own_circle = (own..usize::MAX).contains(&back);
+        let says_none = |names: &Names| names.listed().is_some_and(BTreeSet::is_empty);
+        let found = found.filter(|names| !(is_own_circle && says_none(names)));
+        self.back_to
+            .set(if back < own { back.min(around) } else { around });
         let found = Rc::new(found.unwrap_or_else(Names::all));
         // The outermost question is as good as it gets.
         if self.calls.get() == 0 {
