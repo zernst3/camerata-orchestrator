@@ -19,6 +19,7 @@ use super::passed::function_in;
 use super::passed_on::is_passed_on;
 use super::reads::{Runner, Start};
 use super::roles::{operands, Role, Roles};
+use super::set_on_call::SetOnCall;
 use super::uses::{self, Known, Use, Uses};
 use super::wrappers::code_beside;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -235,11 +236,14 @@ pub(super) fn read<'s>(
         }
     });
     ends.dispatches.extend(taken_in);
+    let set = SetOnCall::of(&flow);
     for one in own {
         let code = code_beside(program, one.at);
         if let (Takes::Each, Some(code)) = (&one.takes, code) {
             let tool = &mut ends.described[one.tool];
-            tool.by = RunBy::Itself(Some(runner.of_parameters(code, &tool.name)));
+            let mut run = runner.of_parameters(code, &tool.name);
+            run.set_on_call = set.among(&flow, &tool.name, run.uses.keys());
+            tool.by = RunBy::Itself(Some(Box::new(run)));
             continue;
         }
         let call = match &one.takes {
@@ -270,7 +274,8 @@ pub(super) fn read<'s>(
         };
         let (mut run, _) = runner.run(start);
         beside::settle(program, one.at, &tool.fields.needed, &mut run);
-        tool.by = RunBy::Itself(Some(run));
+        run.set_on_call = set.among(&flow, &tool.name, run.uses.keys());
+        tool.by = RunBy::Itself(Some(Box::new(run)));
     }
 }
 

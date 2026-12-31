@@ -694,7 +694,7 @@ fn is_set(tree: &Syntax<'_>, node: NodeId) -> bool {
 }
 
 /// Where a name gets a value once more. `None` for one it has from the start.
-fn renewed_at(tree: &Syntax<'_>, bound: &Bound<'_>) -> Option<NodeId> {
+pub(super) fn renewed_at(tree: &Syntax<'_>, bound: &Bound<'_>) -> Option<NodeId> {
     match bound {
         Bound::Value(node) => Some(tree.parent(*node)),
         Bound::Other(node) => Some(*node),

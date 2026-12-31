@@ -72,6 +72,7 @@ mod refused;
 mod roles;
 mod schema;
 mod second;
+mod set_on_call;
 mod sets;
 mod shapes;
 mod spec_tool;

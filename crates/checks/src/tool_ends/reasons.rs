@@ -74,6 +74,10 @@ pub(super) const OF_OTHERS: &str =
     "the code gets other objects than the arguments as well, and the description does not have a field it reads";
 pub(super) const SET_AT_TIMES: &str =
     "the code may set a field itself, and the description does not have it";
+/// The code of the repository gives a tool of a library a field that the model did not.
+pub(super) fn set_on_call(field: &str) -> String {
+    format!("the code sets `{field}` itself in the call before the tool runs")
+}
 pub(super) const TWO_DESCRIPTIONS: &str = "two descriptions with one name have different fields";
 pub(super) const CHANGED: &str = "the description is changed after it was written";
 pub(super) const RENAMED: &str = "code gives every field a name that is made while the app runs";

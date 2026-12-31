@@ -149,7 +149,7 @@ pub(super) fn is_code(path: &str) -> bool {
 /// The runs that a description holds itself, and those that a name picks.
 pub(super) fn runs(ends: &ToolEnds) -> impl Iterator<Item = &Run> {
     let own = ends.described.iter().filter_map(|tool| match &tool.by {
-        RunBy::Itself(Some(run)) => Some(run),
+        RunBy::Itself(Some(run)) => Some(run.as_ref()),
         _ => None,
     });
     own.chain(ends.dispatches.iter().flat_map(|d| &d.runs))

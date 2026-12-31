@@ -333,7 +333,7 @@ impl<'a> Comparison<'a> {
             .iter()
             .filter(|other| is_passed_on && other.name == tool.name)
             .filter_map(|other| match &other.by {
-                RunBy::Itself(Some(run)) => Some(run),
+                RunBy::Itself(Some(run)) => Some(run.as_ref()),
                 _ => None,
             });
         registered.next().filter(|_| registered.next().is_none())
@@ -347,7 +347,7 @@ impl<'a> Comparison<'a> {
             other.name == tool.name && tool.named_at.is_some() && other.named_at == tool.named_at
         });
         let mut runs = same.filter_map(|other| match &other.by {
-            RunBy::Itself(Some(run)) => Some(run),
+            RunBy::Itself(Some(run)) => Some(run.as_ref()),
             _ => None,
         });
         runs.next().filter(|_| runs.next().is_none())

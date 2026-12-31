@@ -241,7 +241,7 @@ fn leave(
 fn has_left_over(ends: &ToolEnds, tool: &str) -> bool {
     let own = ends.described.iter().filter(|d| d.name == tool);
     let beside = own.clone().filter_map(|d| match &d.by {
-        RunBy::Itself(run) => run.as_ref(),
+        RunBy::Itself(run) => run.as_deref(),
         _ => None,
     });
     let runs: Vec<&Run> = ends
@@ -389,6 +389,7 @@ fn run(name: String, called: &Line, converted: &[Conversion], reads: &[Field]) -
         handed: None,
         other_way: None,
         answers_all: false,
+        set_on_call: BTreeSet::new(),
         place: place(called),
     }
 }
@@ -437,7 +438,7 @@ fn tell(ends: &mut ToolEnds, question: &Question, answer: &Answer, name: &str) {
 fn put(ends: &mut ToolEnds, called: Line, run: Run) {
     for tool in ends.described.iter_mut().filter(|d| d.name == run.name) {
         if matches!(tool.by, RunBy::NotShown | RunBy::Itself(_)) {
-            tool.by = RunBy::Itself(Some(run.clone()));
+            tool.by = RunBy::Itself(Some(Box::new(run.clone())));
         }
     }
     let mut is_put = false;

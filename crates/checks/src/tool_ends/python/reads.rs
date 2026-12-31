@@ -17,6 +17,7 @@ use super::acts::Acts;
 use super::answers::answers_all;
 use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
+use super::given_anew::{holds, Holds};
 use super::insists::insists_on_key;
 use super::listed::listed;
 use super::makers::filled_by_the_model;
@@ -264,6 +265,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             runs.any(|function| answers_all(self.program(), self.flow.roles, *function));
         let run = Run {
             answers_all,
+            set_on_call: BTreeSet::new(),
             handed,
             name: name.to_string(),
             reads: found.reads,

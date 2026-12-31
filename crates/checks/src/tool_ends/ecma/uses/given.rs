@@ -7,7 +7,7 @@ use super::super::needs::{is_hash, is_log};
 use super::super::roles::{copies, parameter_name, Role};
 use super::quiet::is_thrown;
 use super::{Fate, Uses, MAX_STEPS};
-use crate::client_server::syntax::module::Module;
+use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Value};
 use crate::tool_ends::reasons::{is_callback, What, KEYS_READ, LOADED, LOOKED_UP};
@@ -34,7 +34,14 @@ impl<'s> Uses<'_, '_, '_, 's> {
             _ => Vec::new(),
         };
         let of_name = matches!(what, What::Name | What::OfName);
+        let role = self.flow.roles.of(argument);
+        let is_a_call = matches!(
+            role,
+            Some(Role::Call | Role::Calls | Role::Asked | Role::Message)
+        );
         match path.as_slice() {
+            // `const print = JSON.stringify(request.params)`: a text of the whole call.
+            ["JSON", "stringify"] | ["String"] if !held && is_a_call => Ok((call, What::Said)),
             // The same value in another form.
             ["JSON", "stringify"]
             | ["String" | "encodeURIComponent" | "structuredClone"]
@@ -80,6 +87,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Err(Understood)
             }
             ["Boolean"] | ["Array", "isArray"] | ["Number", _] | ["isNaN"] => Err(Understood),
+            // `calls.set(id, { print, answer })`: only to know the same call again.
+            _ if what == What::Said && callee.is_some_and(|c| is_kept_here(module, c.node)) => {
+                Err(Understood)
+            }
             _ => {
                 let text = callee.map_or("", |c| tree.text(module.bare(c.node)));
                 let asks = [".includes", ".has", ".indexOf"]
@@ -563,4 +574,31 @@ fn is_counted(tree: &Syntax<'_>, call: NodeId, are_values: bool) -> bool {
         "filter" => !are_values && tree.text(tree.parent(up)).contains("undefined"),
         _ => false,
     })
+}
+
+/// Whether `callee` puts a text into a list or a map of this file, where nothing makes anything but
+/// a text of one again.
+fn is_kept_here(module: &Module<'_>, callee: NodeId) -> bool {
+    let tree = &module.tree;
+    let (Some(on), Some(method)) = (tree.child(callee, "object"), tree.child(callee, "property"))
+    else {
+        return false;
+    };
+    let made = module.key_of(tree.text(on), on);
+    let made = made.and_then(|key| match module.binding_at(key) {
+        Some(Binding::Value(value)) => Some(module.bare(*value)),
+        _ => None,
+    });
+    let is_own = made.is_some_and(|made| {
+        let class = tree
+            .child(made, "constructor")
+            .map(|class| tree.text(class));
+        tree.is(made, "array") || class.is_some_and(|class| matches!(class, "Map" | "Set"))
+    });
+    is_own
+        && matches!(
+            tree.text(method),
+            "set" | "add" | "push" | "has" | "get" | "includes"
+        )
+        && !tree.text(tree.root()).contains("JSON.parse")
 }

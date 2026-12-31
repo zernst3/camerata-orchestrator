@@ -19,6 +19,7 @@ use super::reads::{calls_of_own, Runner, Start};
 use super::roles::{Role, Roles};
 use super::schema::is_zod_value;
 use super::second;
+use super::set_on_call::SetOnCall;
 use super::uses::{self, Known, Use, Uses};
 use super::wrapped;
 use crate::client_server::syntax::module::{is_function, Module};
@@ -244,6 +245,7 @@ pub(super) fn read<'s>(
     let (dispatches, no_use) = build(&runner, picked.picks);
     ends.dispatches.extend(dispatches);
     ends.no_use.extend(no_use);
+    let set = SetOnCall::of(&flow);
     for one in own {
         let calls = own_calls.get(one.key).map_or(&[][..], Vec::as_slice);
         let by_library = handed.contains(&one.tool);
@@ -279,10 +281,13 @@ pub(super) fn read<'s>(
         };
         let (mut run, _) = runner.run(start);
         beside::settle(program, one.at, &tool.fields.needed, &mut run);
+        if one.by_library {
+            run.set_on_call = set.among(&flow, &tool.name, run.uses.keys());
+        }
         if let Some(second) = seconds.get(&one.tool) {
             second::read(&runner, (one, second), ends, &mut run);
         }
-        ends.described[one.tool].by = RunBy::Itself(Some(run));
+        ends.described[one.tool].by = RunBy::Itself(Some(Box::new(run)));
     }
 }
 

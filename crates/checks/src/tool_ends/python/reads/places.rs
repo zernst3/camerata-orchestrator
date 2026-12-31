@@ -253,7 +253,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     || reached.after(ask, &[]) != Before::Never
             };
             let is_asked = asked.get(&key).is_some_and(|all| all.iter().any(in_time));
-            let found = fits.uses(tree, at, &key, is_asked);
+            let mut found = fits.uses(tree, at, &key, is_asked);
+            let is_parameter = fields.iter().any(|parameter| parameter.name == key);
+            if is_parameter && program.name_at(at).is_some() {
+                match holds(program, at) {
+                    Holds::AsGiven => {}
+                    Holds::Cleaned => found.retain(|one| {
+                        matches!(one.how, How::Is(_) | How::LeavesOut(_) | How::Refuses(_))
+                            || matches!(&one.how, How::Insists(at) if at.missing)
+                    }),
+                    Holds::Recased => {
+                        found.retain(|one| matches!(&one.how, How::Insists(at) if at.missing));
+                    }
+                    Holds::Another => continue,
+                }
+            }
             if !found.is_empty() {
                 uses.entry(key).or_default().extend(found);
             }
@@ -271,6 +285,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             handed: None,
             other_way: None,
             answers_all: false,
+            set_on_call: BTreeSet::new(),
             place: program.place(program.child(function, "name").unwrap_or(function)),
         };
         let mut lost = is_wrapped(program, function).then_some(DECORATED);

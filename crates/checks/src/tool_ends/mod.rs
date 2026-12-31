@@ -38,6 +38,7 @@ mod reasons;
 mod refused_texts;
 mod renames;
 mod services;
+mod set_on_call;
 mod spoken;
 mod together;
 mod watching;

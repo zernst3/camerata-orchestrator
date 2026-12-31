@@ -63,6 +63,17 @@ const LIBRARIES: &[Library] = &[
         text: &[],
         classes: &["ToolUseBlock", "BetaToolUseBlock", "ToolUseBlockParam"],
     },
+    // LangChain: `ToolCall` of `langchain-core` 1.9.8 (`messages/tool.py`) and `@langchain/core`
+    // 1.5.7 (`dist/messages/tool.d.ts`), in the list `tool_calls` of a message.
+    Library {
+        types: &[],
+        answers: &[],
+        list: Some("tool_calls"),
+        inner: None,
+        object: &["args"],
+        text: &[],
+        classes: &[],
+    },
 ];
 
 /// A part of a tool call.

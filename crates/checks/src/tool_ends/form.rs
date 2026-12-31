@@ -188,7 +188,7 @@ pub enum RunBy {
     Code,
     /// The object that describes it holds its code too, so the name cannot differ. With the
     /// fields that code reads, unless a library derives both from one declaration.
-    Itself(Option<Run>),
+    Itself(Option<Box<Run>>),
     /// The object may hold its code or not: it is not shown.
     NotShown,
     /// Code elsewhere, for a tool whose name and fields the provider sets. Only whether code runs
@@ -370,6 +370,8 @@ pub struct Run {
     pub other_way: Option<Unsure>,
     /// The code hands all arguments back in its answer: `return { plan: { ...args } }`.
     pub answers_all: bool,
+    /// Fields that the code sets in the call before a library runs the tool.
+    pub set_on_call: BTreeSet<String>,
     pub place: Place,
 }
 

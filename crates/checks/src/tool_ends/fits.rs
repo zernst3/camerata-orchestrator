@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use super::compare::Kind;
 use super::form::{About, Described, FieldUse, How, Insists, Need, Run, ValueKind};
 use super::inside;
+use super::reasons::set_on_call;
 use crate::client_server::Place;
 
 const TEXT: &[&str] = &[
@@ -103,7 +104,14 @@ pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
                     .is_none_or(|read| read.need == Need::Copes && !read.leaves_nothing)
             });
             // Two ways to the same code have the same misfit.
-            let one = misfit(field, about, uses, (copes, is_asked));
+            let mut one = misfit(field, about, uses, (copes, is_asked));
+            if runs.iter().any(|run| run.set_on_call.contains(field)) {
+                let open = Some(Unless::Open(set_on_call(field)));
+                one = one.map(|one| Misfit {
+                    unless: open,
+                    ..one
+                });
+            }
             let is_known = |one: &Misfit| found.iter().any(|known| known.is_like(one));
             found.extend(one.filter(|one| !is_known(one)));
         }

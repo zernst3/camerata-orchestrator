@@ -261,6 +261,16 @@ impl<'p, 's> Roles<'p, 's> {
             }
             // `typeof args === "string" ? JSON.parse(args) : args`, either way round.
             (Some(Role::Raw), Some(Role::Args(added))) => Some(Role::Args(added)),
+            // `args.input ?? args`: some models put the arguments one step deeper.
+            (Some(Role::Field(..)), Some(Role::Args(mut added)))
+            | (Some(Role::Args(mut added)), Some(Role::Field(..))) => {
+                added.set(ANY, false);
+                Some(Role::Args(added))
+            }
+            // `parsed(args.list) ?? args.list` may be another thing than the field.
+            (Some(Role::Field(..)), None) if !is_plain(self.program, other) => None,
+            (None, Some(Role::Field(..))) if !is_plain(self.program, one) => None,
+            (Some(Role::Field(key, _)), Some(Role::Field(second, _))) if key != second => None,
             (one, other) => one.or(other),
         }
     }
@@ -432,6 +442,8 @@ impl<'p, 's> Roles<'p, 's> {
                     None if is_mended(self.program, self, first?) => {
                         Some(Role::Args(Added::default()))
                     }
+                    // What a text holds is another thing than the text.
+                    Some(Role::Field(..)) => None,
                     other => other,
                 };
             }
@@ -637,5 +649,21 @@ fn part<'s>(role: &Role<'s>, key: &'s str) -> Option<Role<'s>> {
         (Role::Checked(_, added), key) => added.by(key).map(|by| Role::Field(key, by)),
         (Role::Sifted, key) => Some(Role::Field(key, By::Model)),
         _ => None,
+    }
+}
+
+/// Whether a value is written out in full: `"none"`, `0`, `[]`.
+fn is_plain(program: &Program<'_>, at: At) -> bool {
+    let Some(tree) = program.module(at.file).map(|module| &module.tree) else {
+        return false;
+    };
+    match tree.kind(at.node) {
+        "string" | "number" | "true" | "false" | "null" | "undefined" => true,
+        "parenthesized_expression" | "unary_expression" | "as_expression" => {
+            let inner = tree.children(at.node).next();
+            inner.is_some_and(|node| is_plain(program, At { node, ..at }))
+        }
+        "array" | "object" => tree.children(at.node).next().is_none(),
+        kind => kind == "identifier" && tree.text(at.node) == "undefined",
     }
 }

@@ -196,6 +196,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             runs.any(|function| answers_all(self.program(), self.flow.roles, *function));
         let run = Run {
             answers_all,
+            set_on_call: BTreeSet::new(),
             handed,
             name: name.to_string(),
             reads: found.reads,

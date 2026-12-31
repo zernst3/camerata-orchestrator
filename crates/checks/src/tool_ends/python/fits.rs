@@ -7,6 +7,7 @@ use super::about::texts;
 use super::collected::all_at_once;
 use super::dicts::bare;
 use super::flow::operator;
+use super::given_anew::{holds, Holds};
 use super::inside::read_inside;
 use super::insists::{insists, insists_on_all, insists_on_key, is_filled, refuses};
 use super::refusals::refusals;
@@ -40,7 +41,7 @@ impl<'s> Fits<'_, '_, 's> {
         }
         let name = self.program.name_at(at)?;
         let is_field = name.0 == self.function.node && self.fields.contains(name.1);
-        is_field.then(|| name.1.to_string())
+        (is_field && holds(self.program, at) != Holds::Another).then(|| name.1.to_string())
     }
 
     /// What the code does with the field `key` that stands at `at`. Once the function asks
