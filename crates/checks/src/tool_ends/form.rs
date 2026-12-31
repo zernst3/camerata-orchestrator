@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::inside::Inside;
 use super::names::Names;
 use super::refused_texts::RefusedTexts;
 use super::renames::rules::Renaming;
@@ -61,6 +62,23 @@ pub struct About {
     pub values: Option<BTreeSet<String>>,
     /// It takes other kinds as well, and makes this one of them: `z.coerce.number()`.
     pub takes_all: bool,
+    /// The fields inside it, when the description shows all of them.
+    pub(super) inside: Option<Inside>,
+}
+
+impl About {
+    /// Whether both say the same of the value itself, whatever is inside.
+    pub(super) fn is_like(&self, other: &About) -> bool {
+        let plain = |about: &About| {
+            (
+                about.may_miss,
+                about.kind.clone(),
+                about.values.clone(),
+                about.takes_all,
+            )
+        };
+        plain(self) == plain(other)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +118,12 @@ pub enum How {
     LeavesOut(String),
     /// It asks what kind of value it is.
     AsksKind,
+    /// It reads the field of this name inside the value, or inside each item of it.
+    Inside {
+        name: String,
+        of_items: bool,
+        need: Need,
+    },
     /// It gives up at some values.
     Insists(Insists),
     /// It gives up at some texts, whatever the other fields hold.

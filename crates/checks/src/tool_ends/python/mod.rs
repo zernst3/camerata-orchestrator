@@ -38,6 +38,7 @@ mod documented;
 mod fits;
 mod flow;
 mod held;
+mod inside;
 mod insists;
 mod libraries;
 mod library_calls;

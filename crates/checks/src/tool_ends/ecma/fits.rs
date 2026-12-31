@@ -1,6 +1,7 @@
 //! What the code does with one field at one place, for the comparison with what the description
 //! says about its value: a method it calls, a text it waits for.
 
+use super::inside::{read_inside, Inner};
 use super::insists::{insists, insists_on_key, is_filled, refuses};
 use super::needs::need;
 use super::objects::constant;
@@ -76,16 +77,32 @@ impl<'s> Fits<'_, '_, 's> {
             all.extend(wants());
         }
         all.extend(insists.into_iter().chain(refuses));
+        all.extend(self.of_inner(read_inside(self.program, module, at)));
         all
     }
 
     /// `{ query: { sort } }` takes the field `key` apart at `at`.
-    pub(super) fn apart(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> FieldUse {
-        FieldUse {
+    pub(super) fn apart(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> Vec<FieldUse> {
+        let mut all = vec![FieldUse {
             always: self.always(module, at, key, owner),
             place: Place::of(self.program, at),
             how: APART,
-        }
+        }];
+        all.extend(self.of_inner(read_inside(self.program, module, at)));
+        all
+    }
+
+    fn of_inner(&self, inner: Vec<Inner>) -> Vec<FieldUse> {
+        let uses = inner.into_iter().map(|one| FieldUse {
+            always: false,
+            place: Place::of(self.program, one.at),
+            how: How::Inside {
+                name: one.name,
+                of_items: one.of_items,
+                need: one.need,
+            },
+        });
+        uses.collect()
     }
 
     /// Whether a parameter always gets something: `placed(args.place ?? ".")`.

@@ -3,7 +3,6 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use super::about;
-use super::choices;
 use super::dicts::{dict, first_argument, members};
 use super::named::named;
 use crate::client_server::syntax::At;
@@ -59,7 +58,7 @@ pub(super) fn is_schema(program: &PythonProgram<'_>, at: At) -> bool {
     }
 }
 
-fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
+pub(super) fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
     let parts = members(program, schema);
     let is_plain = |(key, _): &(String, At)| PLAIN_KEYS.contains(&key.as_str());
     let mut fields = DescribedFields {
@@ -258,7 +257,7 @@ fn fields_of(program: &PythonProgram<'_>, class: At) -> (DescribedFields, bool) 
                 let about = about::of_type(kind, !needed && !is_none);
                 let written = tree.child(line, "type").map(here);
                 let about = match written {
-                    Some(kind) => choices::with_choices(program, kind, about),
+                    Some(kind) => about::typed(program, kind, about),
                     None => about,
                 };
                 fields.about.insert(name.to_string(), about);

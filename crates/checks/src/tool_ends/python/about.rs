@@ -5,10 +5,13 @@ use std::collections::BTreeSet;
 
 use super::choices;
 use super::dicts::{dict, members};
+use super::inside::with_fields;
 use super::makers::filled_by_the_model;
+use super::schema::json;
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{PythonProgram, Star, Value};
 use crate::tool_ends::form::{About, DescribedFields, ValueKind};
+use crate::tool_ends::inside::Inside;
 
 /// What `{"type": "string", "enum": [..]}` says. `may_miss`: the schema does not ask for the
 /// field.
@@ -32,10 +35,25 @@ pub(super) fn of_json(program: &PythonProgram<'_>, schema: At, may_miss: bool) -
         "object" => Some(ValueKind::Object(None)),
         _ => None,
     };
+    about.inside = match about.kind {
+        Some(ValueKind::Object(_)) => Inside::of(json(program, schema), false),
+        Some(ValueKind::List) => {
+            let items = parts.get("items").and_then(|items| dict(program, items));
+            items.and_then(|items| Inside::of(json(program, items), true))
+        }
+        _ => None,
+    };
     if about.kind == Some(ValueKind::Text) {
         about.values = parts.get("enum").and_then(|list| texts(program, list));
     }
     about
+}
+
+/// What the type written at `kind` says beside its name: the values of an `Enum`, the fields of a
+/// class.
+pub(super) fn typed(program: &PythonProgram<'_>, kind: At, about: About) -> About {
+    let about = choices::with_choices(program, kind, about);
+    with_fields(program, kind, about)
 }
 
 /// Every text of a list the code writes out in full.
@@ -73,7 +91,7 @@ pub(super) fn of_signature(program: &PythonProgram<'_>, function: At) -> Describ
         let default = parameter.default.map(|node| program.source(here(node)));
         let about = of_type(kind, default.is_some_and(|default| default != "None"));
         let about = match parameter.annotation {
-            Some(kind) => choices::with_choices(program, here(kind), about),
+            Some(kind) => typed(program, here(kind), about),
             None => about,
         };
         let name = parameter.name.to_string();

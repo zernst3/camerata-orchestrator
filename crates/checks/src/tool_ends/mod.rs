@@ -26,6 +26,7 @@ mod ecma;
 mod entered;
 mod fits;
 pub mod form;
+mod inside;
 mod kept;
 mod mentions;
 mod names;

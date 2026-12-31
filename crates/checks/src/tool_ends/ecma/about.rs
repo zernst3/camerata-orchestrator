@@ -5,9 +5,32 @@ use std::collections::BTreeSet;
 
 use super::choices;
 use super::objects::{constant, members, object};
-use super::schema::{field_of, is_zod, made_value, method, zod, MAX_CHAIN};
+use super::schema::{field_of, is_zod, json, made_value, method, zod, MAX_CHAIN};
 use crate::client_server::syntax::{At, Program, Value};
 use crate::tool_ends::form::{About, ValueKind};
+use crate::tool_ends::inside::Inside;
+
+/// Methods of zod after which an object has the same fields.
+const KEEP_THE_FIELDS: &[&str] = &[
+    "optional",
+    "nullable",
+    "nullish",
+    "default",
+    "prefault",
+    "describe",
+    "min",
+    "max",
+    "length",
+    "nonempty",
+    "refine",
+    "superRefine",
+    "check",
+    "meta",
+    "readonly",
+    "brand",
+    "strict",
+    "strip",
+];
 
 /// What a zod value says: `z.enum(["asc", "desc"]).optional()`.
 pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
@@ -16,6 +39,8 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
     let mut is_filled = false;
     let mut is_made_over = false;
     let mut never_refuses = false;
+    // Whether the fields inside stay as they are written.
+    let mut is_whole = true;
     let mut at = value;
     let mut about = About::default();
     for _ in 0..MAX_CHAIN {
@@ -52,6 +77,7 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
             about.takes_all = outside.path.contains(&"coerce");
             break;
         }
+        is_whole &= KEEP_THE_FIELDS.contains(&name);
         match name {
             "optional" | "nullish" | "nullable" => may_miss = true,
             // It never refuses.
@@ -67,6 +93,7 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
     }
     about.may_miss = may_miss && !is_filled;
     about.takes_all |= never_refuses;
+    about.inside = about.inside.filter(|_| is_whole);
     about
 }
 
@@ -92,13 +119,22 @@ fn base(program: &Program<'_>, name: &str, call: At, first: Option<At>) -> About
         | "base64" => of(ValueKind::Text),
         "number" | "int" | "float32" | "float64" | "int32" | "uint32" => of(ValueKind::Number),
         "boolean" => of(ValueKind::YesOrNo),
-        "array" | "tuple" => of(ValueKind::List),
+        "array" => About {
+            inside: first
+                .and_then(|items| zod(program, items))
+                .and_then(|fields| Inside::of(fields, true)),
+            ..of(ValueKind::List)
+        },
+        "tuple" => of(ValueKind::List),
         "record" => of(ValueKind::Object(None)),
         "object" | "strictObject" => {
             let fields = zod(program, call).filter(|fields| fields.whole);
-            of(ValueKind::Object(
-                fields.map(|fields| fields.needed.into_keys().collect()),
-            ))
+            let names: Option<BTreeSet<String>> =
+                fields.map(|fields| fields.needed.into_keys().collect());
+            About {
+                inside: names.clone().and_then(Inside::object),
+                ..of(ValueKind::Object(names))
+            }
         }
         // zod 4 takes an `enum` of the language here as well.
         "enum" | "nativeEnum" => match first
@@ -154,6 +190,14 @@ pub(super) fn of_json(program: &Program<'_>, value: At, may_miss: bool) -> About
         "array" => Some(ValueKind::List),
         // Its own fields may be more than it lists.
         "object" => Some(ValueKind::Object(None)),
+        _ => None,
+    };
+    about.inside = match about.kind {
+        Some(ValueKind::Object(_)) => Inside::of(json(program, schema), false),
+        Some(ValueKind::List) => {
+            let items = parts.get("items").and_then(|items| object(program, items));
+            items.and_then(|items| Inside::of(json(program, items), true))
+        }
         _ => None,
     };
     if about.kind == Some(ValueKind::Text) {

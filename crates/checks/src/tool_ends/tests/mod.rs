@@ -26,6 +26,7 @@ mod described_twice;
 mod given;
 mod handed_out;
 mod inner;
+mod inside;
 mod insists;
 mod itself;
 mod joins;

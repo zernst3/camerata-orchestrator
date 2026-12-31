@@ -7,6 +7,7 @@ use super::about::texts;
 use super::collected::all_at_once;
 use super::dicts::bare;
 use super::flow::operator;
+use super::inside::read_inside;
 use super::insists::{insists, insists_on_all, insists_on_key, is_filled, refuses};
 use super::refusals::refusals;
 use super::roles::{operands, Role, Roles};
@@ -73,7 +74,18 @@ impl<'s> Fits<'_, '_, 's> {
             place: place.clone(),
             how: How::Refuses(texts),
         });
-        uses.chain(insists).chain(refuses).collect()
+        let inside = read_inside(self.program, tree, at)
+            .into_iter()
+            .map(|one| FieldUse {
+                always: false,
+                place: self.program.place(one.at),
+                how: How::Inside {
+                    name: one.name,
+                    of_items: one.of_items,
+                    need: one.need,
+                },
+            });
+        uses.chain(insists).chain(refuses).chain(inside).collect()
     }
 
     /// Whether a parameter always gets something: `placed(args.get("place", "."))`.

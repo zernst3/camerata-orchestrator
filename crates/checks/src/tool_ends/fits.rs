@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use super::compare::Kind;
 use super::form::{About, Described, FieldUse, How, Insists, Need, Run, ValueKind};
+use super::inside;
 use crate::client_server::Place;
 
 const TEXT: &[&str] = &[
@@ -107,6 +108,7 @@ pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
             found.extend(one.filter(|one| !is_known(one)));
         }
     }
+    found.extend(inside::misfits(same_name, runs));
     let mut left_out = used_as_given(same_name, runs);
     left_out.retain(|(field, _)| {
         !found
@@ -172,7 +174,8 @@ fn about_field(kind: &Kind) -> Option<&str> {
 fn said<'a>(same_name: &[&'a Described], field: &str) -> Option<&'a About> {
     let mut all = same_name.iter().map(|d| d.fields.about.get(field));
     let first = all.next().flatten()?;
-    all.all(|other| other == Some(first)).then_some(first)
+    all.all(|other| other.is_some_and(|other| other.is_like(first)))
+        .then_some(first)
 }
 
 fn misfit(

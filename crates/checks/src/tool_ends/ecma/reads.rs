@@ -670,7 +670,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }
         }
         if let Some((key, By::Model, false)) = self.flow.roles.field_apart(module, at) {
-            all.push((key.to_string(), vec![fits.apart(module, at, key, owner)]));
+            all.push((key.to_string(), fits.apart(module, at, key, owner)));
         }
         for (key, mut uses) in all {
             if uses.is_empty() {

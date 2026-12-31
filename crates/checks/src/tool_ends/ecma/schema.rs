@@ -371,7 +371,7 @@ pub(super) fn is_schema(program: &Program<'_>, at: At) -> bool {
     }
 }
 
-fn json(program: &Program<'_>, schema: At) -> DescribedFields {
+pub(super) fn json(program: &Program<'_>, schema: At) -> DescribedFields {
     let parts = members(program, schema);
     let mut fields = DescribedFields {
         whole: parts.whole

@@ -986,7 +986,7 @@ fn spelled_alike(one: &str, other: &str) -> bool {
 
 /// The name that shares the most words with `name`, one in another spelling before all. `None`
 /// when no name shares any.
-fn closest<'a>(name: &str, others: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(super) fn closest<'a>(name: &str, others: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let own = words(name);
     others
         .map(|other| {
