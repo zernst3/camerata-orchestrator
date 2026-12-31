@@ -19,7 +19,7 @@ fn noted(files: &[(&str, &str)], part: &str) -> Vec<String> {
 }
 
 const ODD: &str = "no other line of the repo has this name";
-const ONCE: &str = "only this file has the name";
+const ONCE: &str = "only the code that asks for it has the name";
 const OWN: &str = "a value of its own";
 
 fn database(name: &str) -> String {
@@ -190,4 +190,42 @@ fn an_old_name_asked_for_beside_the_new_one_is_meant() {
     let example = (".env.example", "SHOP_URL=\nSHOP_KEY=\nSHOP_MAIL_KEY=\n");
     let found = compared(&[APP, example, ("app/b.py", code), ("app/c.py", other)]);
     assert!(found.other_names.iter().all(|o| o.is_held()), "{found:#?}");
+}
+
+#[test]
+fn the_same_words_in_another_form_in_all_code() {
+    let ask = |name: &str| format!("import os\nc = os.getenv('{name}', '1')\n");
+    let (wrong, right) = (ask("SHOP_KEY_MAIL"), ask("SHOP_MAIL_KEY"));
+    let of = |more: (&str, &str)| certain("SHOP_KEY_MAIL", &[("app/d.py", &wrong), more]);
+    let said = ["SHOP_KEY_MAIL for SHOP_MAIL_KEY"];
+    assert_eq!(of(("app/e.py", "")), said);
+    assert_eq!(of(("app/e.py", &right)), said);
+    // A test, a page or a script has it too, so somebody means it.
+    for more in ["tests/test_e.py", "docs/e.md", "run.sh"] {
+        assert!(of((more, "x = 'SHOP_KEY_MAIL'\n")).is_empty(), "{more}");
+    }
+    // One of the files asks for both.
+    let both = format!("{wrong}{right}");
+    assert!(of(("app/e.py", &both)).is_empty());
+}
+
+#[test]
+fn a_word_too_few_for_a_program_that_is_built_here() {
+    let code = ("web/a.ts", "go(import.meta.env.VITE_SHOP_BASE_URL ?? '/');");
+    let of = |name: &str| {
+        let file = format!(
+            "services:\n  web:\n    build:\n      context: web\n      args:\n        {name}: ${{{name}:-a}}\n"
+        );
+        noted(&[code, ("compose.yml", &file)], ODD)
+    };
+    assert_eq!(of("VITE_SHOP_URL"), ["compose.yml:6"]);
+    assert!(of("VITE_SHOP_BASE_URL").is_empty());
+    assert!(of("VITE_THEME").is_empty());
+}
+
+#[test]
+fn a_compose_file_for_tests_is_looked_at_for_this_too() {
+    let of = |name: &str| noted(&[("docker-compose.test.yml", &database(name))], ODD);
+    assert_eq!(of("POSGRES_USER"), ["docker-compose.test.yml:5"]);
+    assert!(of("POSTGRES_USER").is_empty());
 }

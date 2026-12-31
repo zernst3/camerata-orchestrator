@@ -266,7 +266,7 @@ impl Why {
                 "another place names a similar setting, and no file we read uses it"
             }
             Why::StandsOnce => {
-                "only this file has the name, and other files have one that is nearly the same"
+                "only the code that asks for it has the name, and other files have nearly the same one"
             }
             Why::BothWritten => {
                 "another place names a similar setting, and the code writes both names"

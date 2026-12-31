@@ -4,10 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::deployment::compose;
+use super::example_file::at;
 use super::form::{Ends, Near, SettingName};
 use super::may_read::is_of_the_system;
 use super::names::{is_other_order, near};
+use super::programs::is_compose;
 use crate::client_server::Place;
+use crate::model_calls::skipped;
 
 /// The settings of images that many projects start.
 const OF_IMAGES: &str = include_str!("image_names.txt");
@@ -40,23 +44,43 @@ fn is_nearly(name: &str, right: &str) -> bool {
     is_close && (is_other_order(name, right) || near(name, right) == Some(Near::Slip))
 }
 
-/// Whether a setting of a well known image has a word more: `MONGO_ROOT_PASSWORD`.
-fn is_cut(name: &str, right: &str) -> bool {
-    name.len() < right.len()
-        && near(name, right) == Some(Near::Similar)
-        && name.split('_').next() == right.split('_').next()
+/// Whether one has a word or two more behind the first: `MONGO_ROOT_PASSWORD`.
+fn is_similar(name: &str, right: &str) -> bool {
+    near(name, right) == Some(Near::Similar) && name.split('_').next() == right.split('_').next()
+}
+
+/// What the services of compose files for tests get. They set nothing up for the app, and a wrong name
+/// there is still one.
+fn in_tests(files: &[(String, String)]) -> Vec<Vec<(SettingName, Place)>> {
+    let tests = files
+        .iter()
+        .filter(|(path, _)| skipped(path) && is_compose(path));
+    let blocks = tests.flat_map(|(path, text)| {
+        let services = compose(text).0.into_iter();
+        services.map(move |service| {
+            let names = service.given.into_iter();
+            let names = names.filter_map(|(name, line)| Some((SettingName::read(name)?, line)));
+            names
+                .map(|(name, line)| (name, at(path, line + 1)))
+                .collect()
+        })
+    });
+    blocks.collect()
 }
 
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
-    let used =
-        |name: &SettingName| ends.used.contains(name) || ends.reads.iter().any(|r| r.name == *name);
+    let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
+    let in_tests = in_tests(files);
     let known: BTreeSet<&str> = known().collect();
     // Each name with its places, and the names that stand beside it.
     let mut open: BTreeMap<&str, (Vec<&Place>, BTreeSet<&str>)> = BTreeMap::new();
-    for block in &ends.started {
+    for block in ends.started.iter().chain(&in_tests) {
         for (name, place) in block {
             let text = name.as_str();
-            if text.len() < SHORTEST || known.contains(text) || is_of_the_system(text) || used(name)
+            if text.len() < SHORTEST
+                || known.contains(text)
+                || is_of_the_system(text)
+                || read.contains(text)
             {
                 continue;
             }
@@ -97,8 +121,12 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         let mut right = others.iter().filter(|o| !beside.contains(*o));
         let is_odd = right.any(|right| {
             crate::ends_stop::look();
-            is_nearly(name, right)
-                || (is_of_an_image && known.contains(right) && is_cut(name, right))
+            // A database has names of its own, and none of the app.
+            let is_known = match is_of_an_image {
+                true => known.contains(right),
+                false => read.contains(right),
+            };
+            is_nearly(name, right) || (is_known && is_similar(name, right))
         });
         if let Some(name) = SettingName::read(name).filter(|_| is_odd) {
             found.push((name, place.clone()));

@@ -613,7 +613,7 @@ impl<'e> Look<'e> {
         }
     }
 
-    /// The name of the example that is surely meant by one that a single file of the app has.
+    /// The name of the example that is surely meant by one that only code of the app has.
     fn meant(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Option<(Near, &'e Set)> {
         let ends = self.ends;
         let is_beside = reads.iter().all(|r| is_beside(&r.place));
