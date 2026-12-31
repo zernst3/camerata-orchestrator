@@ -231,7 +231,7 @@ fn says_there(module: &Module<'_>, node: NodeId, value: &str, is_there: bool) ->
 
 /// Whether an error thrown in the statement at `node` is caught in the same function, and the code
 /// goes on after that.
-fn is_mended_later(module: &Module<'_>, node: NodeId) -> bool {
+pub(super) fn is_mended_later(module: &Module<'_>, node: NodeId) -> bool {
     let tree = &module.tree;
     let mut node = node;
     loop {

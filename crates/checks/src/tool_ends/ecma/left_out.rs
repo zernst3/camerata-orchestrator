@@ -1,49 +1,13 @@
-//! What a function gives that takes one field out by its name, where the model left the field out:
-//! `text(args, "berth")` may give `undefined`, and `needed(args, "berth")` throws.
+//! What a function gives that takes one field out by its name, where the model left it out, see
+//! [`LeftOut`].
 
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program};
+use crate::tool_ends::left_out::{Is, LeftOut};
 
 /// Expressions and statements inside one another that are followed.
 const MAX_INNER: usize = 40;
-
-/// What comes of a call for a field that is not there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LeftOut {
-    /// The function gives up itself.
-    Fails,
-    /// It gives `undefined` or `null`.
-    Nothing,
-    /// It gives an empty text, `0` or `false`.
-    Empty,
-}
-
-/// What a value is, as far as it matters here.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Is {
-    Undefined,
-    Null,
-    Empty,
-    Object,
-    /// Some other value that is not empty.
-    Filled,
-    Fails,
-}
-
-impl Is {
-    fn holds(self) -> bool {
-        matches!(self, Is::Object | Is::Filled)
-    }
-
-    fn truth(holds: bool) -> Is {
-        if holds {
-            Is::Filled
-        } else {
-            Is::Empty
-        }
-    }
-}
 
 /// What `call` of `function` gives when `args[key]`, which stands at `read`, has no value. `None`:
 /// that is not shown.
@@ -67,12 +31,7 @@ pub(super) fn left_out(program: &Program<'_>, call: At, function: At, read: At) 
     } else {
         looks.value(body, MAX_INNER)?
     };
-    match is {
-        Is::Undefined | Is::Null => Some(LeftOut::Nothing),
-        Is::Empty => Some(LeftOut::Empty),
-        Is::Fails => Some(LeftOut::Fails),
-        Is::Object | Is::Filled => None,
-    }
+    LeftOut::of(is)
 }
 
 /// What a call gives for each parameter, where it is written out: `text(args, "berth", true)`.
@@ -132,10 +91,10 @@ impl Looks<'_, '_> {
                 Some(value) => Some(Some(self.value(value, left)?)),
                 None => Some(Some(Is::Undefined)),
             },
-            "throw_statement" => Some(Some(Is::Fails)),
+            "throw_statement" => Some(Some(Is::Refuses)),
             "if_statement" => {
                 let is = self.value(tree.child(node, "condition")?, left)?;
-                if is == Is::Fails {
+                if is.is_end() {
                     return Some(Some(is));
                 }
                 let then = match is.holds() {
@@ -168,21 +127,20 @@ impl Looks<'_, '_> {
         match tree.kind(node) {
             "identifier" => self.name(node, left),
             "unary_expression" if operator == "!" => match self.value(child("argument")?, left)? {
-                Is::Fails => Some(Is::Fails),
+                is if is.is_end() => Some(is),
                 is => Some(Is::truth(!is.holds())),
             },
             "unary_expression" if operator == "void" => Some(Is::Undefined),
             "ternary_expression" => match self.value(child("condition")?, left)? {
-                Is::Fails => Some(Is::Fails),
+                is if is.is_end() => Some(is),
                 is if is.holds() => self.value(child("consequence")?, left),
                 _ => self.value(child("alternative")?, left),
             },
             "binary_expression" => self.binary(operator, child("left")?, child("right")?, left),
             "member_expression" => match self.value(child("object")?, left)? {
-                Is::Undefined | Is::Null if child("optional_chain").is_some() => {
-                    Some(Is::Undefined)
-                }
-                Is::Undefined | Is::Null | Is::Fails => Some(Is::Fails),
+                is if is.is_none() && child("optional_chain").is_some() => Some(Is::Undefined),
+                is if is.is_none() => Some(Is::Breaks),
+                is if is.is_end() => Some(is),
                 // `"".length`
                 Is::Empty if tree.text(child("property")?) == "length" => Some(Is::Empty),
                 _ => None,
@@ -243,10 +201,10 @@ impl Looks<'_, '_> {
         let goes_on = match operator {
             "&&" => is.holds(),
             "||" => !is.holds(),
-            "??" => matches!(is, Is::Undefined | Is::Null),
+            "??" => is.is_none(),
             _ => return None,
         };
-        if goes_on && is != Is::Fails {
+        if goes_on && !is.is_end() {
             self.value(other, left)
         } else {
             Some(is)
@@ -265,10 +223,9 @@ impl Looks<'_, '_> {
             };
         }
         let sides = [self.value(one, left)?, self.value(other, left)?];
-        let is_none = |is| matches!(is, Is::Undefined | Is::Null);
         match sides {
-            [one, other] if is_none(one) && is_none(other) => Some(loose || one == other),
-            [one, other] if is_none(one) || is_none(other) => Some(false),
+            [one, other] if one.is_none() && other.is_none() => Some(loose || one == other),
+            [one, other] if one.is_none() || other.is_none() => Some(false),
             _ => None,
         }
     }
@@ -279,10 +236,10 @@ impl Looks<'_, '_> {
         match tree.text(callee) {
             "Array.isArray" => match first()? {
                 Is::Object => None,
-                is => Some(if is == Is::Fails { is } else { Is::Empty }),
+                is => Some(if is.is_end() { is } else { Is::Empty }),
             },
             "Boolean" => match first()? {
-                Is::Fails => Some(Is::Fails),
+                is if is.is_end() => Some(is),
                 is => Some(Is::truth(is.holds())),
             },
             "String" => match first()? {
@@ -298,10 +255,11 @@ impl Looks<'_, '_> {
                 let on = self.value(tree.child(callee, "object")?, left)?;
                 let method = tree.text(tree.child(callee, "property")?);
                 match on {
-                    Is::Undefined | Is::Null if tree.child(callee, "optional_chain").is_some() => {
+                    is if is.is_none() && tree.child(callee, "optional_chain").is_some() => {
                         Some(Is::Undefined)
                     }
-                    Is::Undefined | Is::Null | Is::Fails => Some(Is::Fails),
+                    is if is.is_none() => Some(Is::Breaks),
+                    is if is.is_end() => Some(is),
                     Is::Empty if matches!(method, "trim" | "toLowerCase" | "toUpperCase") => {
                         Some(Is::Empty)
                     }

@@ -130,6 +130,9 @@ pub(super) fn find(files: &[(String, String)], ends: &mut ToolEnds) {
 /// Whether `given`, which is used at a place, is a description or a part of one, or what a model
 /// gives a tool.
 fn is_about(source: &str, at: usize, given: &str) -> bool {
+    if !speaks_of_tools(source) {
+        return false;
+    }
     let has = |words: &[&str]| words.iter().any(|word| given.contains(word));
     has(&[
         "ropert",
@@ -141,6 +144,17 @@ fn is_about(source: &str, at: usize, given: &str) -> bool {
         "rguments",
     ]) || is_near_properties(source, at)
         || has(&["props", "param", "fields", "args", "nput"]) && is_about_a_schema(source, at, at)
+}
+
+/// Whether a file has a word about tools or schemas anywhere. In one without any, `properties` are
+/// those of something else, such as an event that is counted. What it does for tools shows in the
+/// code that calls it.
+fn speaks_of_tools(source: &str) -> bool {
+    [
+        "tool", "Tool", "TOOL", "chema", "CHEMA", "arameter", "input_",
+    ]
+    .iter()
+    .any(|word| source.contains(word))
 }
 
 /// `node["properties"]` or `schema.properties` stands near.

@@ -25,6 +25,32 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let names = self.flow.names(call);
             if names.has(found.start.name) {
                 let is_for_it = names.listed().is_some();
+                let around = program.function_of(at);
+                let around = around.filter(|_| call != at && program.callee(call) == around);
+                let left_out = around.and_then(|around| left_out(program, call, around, at));
+                // Without a word about it, `args[key]` says what it always says.
+                let need = match left_out {
+                    Some(left_out) if is_for_it => {
+                        let owner = self.flow.owner(call);
+                        let uses = self.fits_taken_out(call, owner, &key, left_out, found);
+                        let ends = matches!(left_out, LeftOut::Breaks | LeftOut::Refuses);
+                        match uses.iter().any(|one| ends || one.how == How::Wants) {
+                            true => Need::Needed,
+                            false => Need::Copes,
+                        }
+                    }
+                    _ => need,
+                };
+                let on = program
+                    .child(at, "value")
+                    .or_else(|| program.child(program.child(at, "function")?, "object"));
+                let of_the_model = match on.and_then(|on| self.flow.roles.of(on)) {
+                    Some(Role::Args(added)) => added.by(&key) == Some(By::Model),
+                    _ => false,
+                };
+                if let Some(left_out) = left_out.filter(|_| is_for_it && of_the_model) {
+                    found.taken_out.push((key.clone(), call, left_out));
+                }
                 found.read(&key, need, program.place(at), is_for_it);
             }
         }
@@ -125,6 +151,33 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
         found.uses_arguments |= is_for_it;
         found.uses_them_itself |= is_for_it && self.is_for_few(at);
+    }
+
+    /// What the code around `call` does with a field that the function it calls takes out by its
+    /// name.
+    pub(super) fn fits_taken_out(
+        &self,
+        call: At,
+        owner: At,
+        key: &str,
+        left_out: LeftOut,
+        found: &Found<'_>,
+    ) -> Vec<FieldUse> {
+        let program = self.program();
+        let Some(tree) = program.tree(call.file) else {
+            return Vec::new();
+        };
+        let fits = Fits {
+            program,
+            roles: self.flow.roles,
+            function: owner,
+            fields: BTreeSet::new(),
+        };
+        let mut uses = fits.taken_out(tree, call, key, left_out);
+        if !self.is_always_run(owner, key, found, MAX_FUNCTIONS) {
+            uses.iter_mut().for_each(|one| one.always = false);
+        }
+        uses
     }
 
     /// The parameters of `function` that `call` fills with fields.

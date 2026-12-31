@@ -9,13 +9,16 @@ use super::dicts::bare;
 use super::flow::operator;
 use super::given_anew::{holds, Holds};
 use super::inside::read_inside;
-use super::insists::{insists, insists_on_all, insists_on_key, is_filled, refuses};
+use super::insists::{
+    insists, insists_on_all, insists_on_key, is_filled, is_mended_later, refuses,
+};
 use super::refusals::refusals;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Bound, PythonProgram, Value};
-use crate::tool_ends::form::{FieldUse, How};
+use crate::tool_ends::form::{FieldUse, How, Insists};
+use crate::tool_ends::left_out::LeftOut;
 
 /// Enclosing expressions and statements looked at.
 const MAX_UP: usize = 80;
@@ -87,6 +90,66 @@ impl<'s> Fits<'_, '_, 's> {
                 },
             });
         uses.chain(insists).chain(refuses).chain(inside).collect()
+    }
+
+    /// What it does with the field `key` that the call at `at` takes out by its name:
+    /// `berth = text(args, "berth")`, `if not berth: raise ..`.
+    pub(super) fn taken_out(
+        &self,
+        tree: &Syntax<'s>,
+        at: At,
+        key: &str,
+        left_out: LeftOut,
+    ) -> Vec<FieldUse> {
+        let place = self.program.place(at);
+        let one = |at: At, how| FieldUse {
+            always: self.always(tree, at, key),
+            place: place.clone(),
+            how,
+        };
+        let without = |at_times| {
+            How::Insists(Insists {
+                kind: None,
+                missing: true,
+                no: false,
+                at_times,
+            })
+        };
+        match left_out {
+            _ if is_mended_later(tree, at.node) => return Vec::new(),
+            LeftOut::Breaks => return vec![one(at, How::Wants)],
+            LeftOut::Refuses => return vec![one(at, without(self.is_at_times(tree, at)))],
+            LeftOut::Nothing | LeftOut::Empty => {}
+        }
+        let mut places = vec![at];
+        let up = tree.parent(at.node);
+        let name = tree.child(up, "left").filter(|_| tree.is(up, "assignment"));
+        let name = name.and_then(|node| self.program.name_at(At { node, ..at }));
+        if let Some(name) = name {
+            // Once it holds something else, what is done with it says nothing.
+            if self.program.bound(at.file, name).len() == 1 {
+                let all = self.program.places(at.file, name);
+                let all = all.filter(|node| tree.parent(*node) != up);
+                places.extend(all.map(|node| At { node, ..at }));
+            }
+        }
+        let is_asked = places.iter().any(|at| self.is_asked(tree, *at));
+        let mut found = Vec::new();
+        for at in places {
+            let insists = insists(self.program, at);
+            // An empty text is no `None`.
+            let insists =
+                insists.filter(|(i, _)| i.missing && (i.no || left_out != LeftOut::Empty));
+            if let Some((_, by)) = insists {
+                found.push(one(by, without(self.is_at_times(tree, by))));
+            } else if left_out == LeftOut::Nothing && !is_asked {
+                let mut how = self.how(tree, at).into_iter();
+                if how.any(|how| matches!(how, How::Takes { .. })) {
+                    found.push(one(at, How::Wants));
+                }
+            }
+        }
+        found
     }
 
     /// Whether a parameter always gets something: `placed(args.get("place", "."))`.

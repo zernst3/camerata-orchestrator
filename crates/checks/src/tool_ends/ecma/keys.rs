@@ -1,7 +1,8 @@
 //! Fields that are read by a name which stands elsewhere: `args[key]` in a function that is called
 //! with the name, in a loop over some names, or with a constant for the name.
 
-use super::left_out::{left_out, LeftOut};
+use super::insists::is_mended_later;
+use super::left_out::left_out;
 use super::listed::{names, names_of_entries};
 use super::lists_given::{each_of, lists, List};
 use super::needs::need;
@@ -11,6 +12,7 @@ use crate::client_server::syntax::module::{Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::tool_ends::form::Need;
+use crate::tool_ends::left_out::LeftOut;
 
 /// One field that is read so.
 pub(super) struct Named {
@@ -112,7 +114,11 @@ pub(super) fn named_elsewhere<'s>(
                 }
                 one.left_out = by_a_function(by);
                 match one.left_out {
-                    Some(LeftOut::Fails) => one.need = Need::Needed,
+                    Some(LeftOut::Breaks | LeftOut::Refuses) => {
+                        let caller = program.module(by.file);
+                        let is_mended = caller.is_some_and(|m| is_mended_later(m, by.node));
+                        one.need = if is_mended { Need::Copes } else { Need::Needed };
+                    }
                     // The function copes, and the caller has nothing in its hands.
                     Some(LeftOut::Nothing) => {
                         let need = need_under_a_name(program, by, key);

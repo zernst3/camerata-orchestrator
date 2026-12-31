@@ -2,9 +2,8 @@
 //! says about its value: a method it calls, a text it waits for.
 
 use super::inside::{read_inside, Inner};
-use super::insists::{insists, insists_on_key, is_filled, refuses};
+use super::insists::{insists, insists_on_key, is_filled, is_mended_later, refuses};
 use super::keys::under_a_name;
-use super::left_out::LeftOut;
 use super::needs::need;
 use super::objects::constant;
 use super::refusals::refusals;
@@ -15,6 +14,7 @@ use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::asked::is_asked;
 use crate::tool_ends::form::{FieldUse, How, Insists, Need};
+use crate::tool_ends::left_out::LeftOut;
 
 /// Enclosing expressions and statements looked at.
 const MAX_UP: usize = 80;
@@ -107,8 +107,13 @@ impl<'s> Fits<'_, '_, 's> {
                 at_times,
             })
         };
-        if left_out == LeftOut::Fails {
-            return vec![one(at, without(self.is_at_times(module, at, owner)))];
+        match left_out {
+            _ if is_mended_later(module, at.node) => return Vec::new(),
+            LeftOut::Breaks => return vec![one(at, How::Wants)],
+            LeftOut::Refuses => {
+                return vec![one(at, without(self.is_at_times(module, at, owner)))];
+            }
+            LeftOut::Nothing | LeftOut::Empty => {}
         }
         let named = under_a_name(module, at).unwrap_or_default();
         let places = named.iter().map(|node| At { node: *node, ..at });

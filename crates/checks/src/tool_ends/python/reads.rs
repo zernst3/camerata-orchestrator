@@ -19,6 +19,7 @@ use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
 use super::given_anew::{holds, Holds};
 use super::insists::insists_on_key;
+use super::left_out::left_out;
 use super::listed::listed;
 use super::makers::filled_by_the_model;
 use super::missing::{instead_of, leaves};
@@ -42,6 +43,7 @@ use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{
     About, Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With,
 };
+use crate::tool_ends::left_out::LeftOut;
 use crate::tool_ends::names::Names;
 use crate::tool_ends::order::{Before, Reached};
 use crate::tool_ends::reasons::{
@@ -112,6 +114,8 @@ struct Found<'n> {
     spoken: Spoken,
     /// The calls that were followed, each with the function it runs.
     entered: Vec<(At, At)>,
+    /// The fields that a function takes out by their names, each with the call that gives it.
+    taken_out: Vec<(String, At, LeftOut)>,
     /// The functions that are given the tool call on the way down.
     below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
@@ -157,6 +161,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             checked: HashSet::new(),
             spoken: Spoken::default(),
             entered: Vec::new(),
+            taken_out: Vec::new(),
             below: HashSet::new(),
             uses_arguments: false,
             uses_them_itself: false,
@@ -200,6 +205,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
             .collect();
         below.sort_unstable();
         below.dedup_by_key(|(function, _)| *function);
+        let is_own = |owner: &At| known.contains(owner) || below.iter().any(|(at, _)| at == owner);
+        for (key, call, left_out) in std::mem::take(&mut found.taken_out) {
+            let owner = self.flow.owner(call);
+            if is_own(&owner) {
+                let uses = self.fits_taken_out(call, owner, &key, left_out, &found);
+                found.uses.entry(key).or_default().extend(uses);
+            }
+        }
         for (function, call) in own
             .into_iter()
             .chain(picked.collect::<Vec<_>>())

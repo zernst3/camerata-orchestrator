@@ -45,11 +45,12 @@ const GIVES_NOTHING: [&str; 5] = [
     "function take(args: any, key: string) { if (!args || !(key in args)) return null; return args[key]; }",
     "function take(args: any, key: string, must = false) { const v = args[key]; if (must && !v) throw new Error(\"x\"); return v; }",
 ];
-const THROWS: [&str; 3] = [
+const THROWS: [&str; 2] = [
     "function take(args: any, key: string) { const v = args[key]; if (!v) throw new Error(`${key} is required`); return v; }",
     "function take(args: any, key: string) { const v = args[key]; if (typeof v !== \"string\" || !v.trim()) { throw new Error(\"bad\"); } return v; }",
-    "const take = (args: any, key: string) => args[key].trim();",
 ];
+/// It fails by itself, without a word of its own.
+const BREAKS: &str = "const take = (args: any, key: string) => args[key].trim();";
 const FILLS: [&str; 3] = [
     "const take = (args: any, key: string) => args[key] ?? \"quay\";",
     "const take = (args: any, key: string) => String(args[key] ?? \"\").trim();",
@@ -82,6 +83,23 @@ fn a_function_that_gives_up_itself_refuses_the_call() {
                 "{function} {code}"
             );
         }
+    }
+}
+
+#[test]
+fn a_function_that_breaks_by_itself_takes_it_for_granted() {
+    for code in [USES, USES_BY_NAME, COPES] {
+        assert_eq!(told(BREAKS, false, code), CERTAIN, "{code}");
+        assert_eq!(told(BREAKS, true, code), NOTHING, "{code}");
+    }
+}
+
+/// Where the caller catches it and goes on, the field may be missing.
+#[test]
+fn an_error_that_is_caught_harms_nothing() {
+    let caught = "let b = \"quay\"; try { b = take(args, \"berth\"); } catch { b = \"quay\"; } return load({ b });";
+    for function in THROWS.into_iter().chain([BREAKS]) {
+        assert_eq!(told(function, false, caught), NOTHING, "{function}");
     }
 }
 

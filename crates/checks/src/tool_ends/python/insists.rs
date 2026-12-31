@@ -264,7 +264,7 @@ fn says_there(tree: &Syntax<'_>, node: NodeId, value: &str, is_there: bool) -> b
 
 /// Whether an error raised in the statement at `node` is caught in the same function, and the code
 /// goes on after that.
-fn is_mended_later(tree: &Syntax<'_>, node: NodeId) -> bool {
+pub(super) fn is_mended_later(tree: &Syntax<'_>, node: NodeId) -> bool {
     let mut node = node;
     loop {
         let up = tree.parent(node);
