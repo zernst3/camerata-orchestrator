@@ -227,6 +227,32 @@ pub(super) fn says_refused(answer: &str) -> bool {
     words.into_iter().any(|word| answer.contains(word))
 }
 
+/// Whether what code gives back says that it knows no such tool: `Unknown tool: ${name}`.
+pub(super) fn says_unknown(answer: &str) -> bool {
+    let mut lower = answer.to_lowercase();
+    lower.retain(|c| !matches!(c, ' ' | '"' | '\'' | '_' | '\n' | '\t'));
+    // `isError: false` says the opposite.
+    for no in ["false", "null", "none", "undefined"] {
+        for is in [":", "=", ""] {
+            lower = lower.replace(&format!("error{is}{no}"), "");
+        }
+    }
+    let words = [
+        "unknown",
+        "notfound",
+        "nosuch",
+        "unsupported",
+        "notsupported",
+        "unrecognized",
+        "unrecognised",
+        "notexist",
+        "notimplemented",
+        "notavailable",
+        "unhandled",
+    ];
+    words.into_iter().any(|word| lower.contains(word)) || says_refused(&lower)
+}
+
 /// Whether only a text has this method.
 pub(super) fn is_text_method(method: &str) -> bool {
     let methods = [

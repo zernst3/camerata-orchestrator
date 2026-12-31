@@ -91,7 +91,7 @@ fn what_is_said_about_the_apps_is_counted() {
     assert_eq!(count(apps(CORRECT)), [0, 0, 27, 15]);
     assert_eq!(count(apps(FAULT)), [20, 2, 14, 0]);
     assert_eq!(count(ordinary("GOOD")), [0, 0, 3, 14]);
-    assert_eq!(count(ordinary("BAD")), [13, 0, 4, 0]);
+    assert_eq!(count(ordinary("BAD")), [14, 0, 3, 0]);
     assert_eq!(count(apps(HARD)), [0, 0, 12, 20]);
 }
 

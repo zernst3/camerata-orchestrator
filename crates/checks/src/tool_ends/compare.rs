@@ -9,7 +9,8 @@ mod handed;
 
 use super::fits::{listed, misfits, Unless};
 use super::form::{
-    Answer, Change, Described, Dispatch, How, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
+    Answer, Change, Described, Dispatch, GivesUp, How, Loose, Need, NotRead, Run, RunBy, ToolEnds,
+    Unsure,
 };
 use super::reasons::{
     ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_HAVE_MORE, MAY_HOLD_CODE,
@@ -473,7 +474,10 @@ impl<'a> Comparison<'a> {
             self.open(tool, said(&step), step);
             return;
         }
-        if let Some((reason, only_mentioned, at)) = self.why_open(tool) {
+        let gives_up = runner
+            .as_ref()
+            .and_then(|(_, runner)| runner.gives_up.as_ref());
+        if let Some((reason, only_mentioned, at)) = self.why_open(tool, gives_up) {
             // Others of its list are run, and this name stands only where nothing is.
             let is_likely = only_mentioned && runner.is_some();
             self.leave(tool, reason, is_likely, Some(at));
@@ -516,8 +520,17 @@ impl<'a> Comparison<'a> {
 
     /// Why a tool that nothing is seen to run may still be run.
     /// Whether its name standing somewhere is all there is, and the place, too.
-    fn why_open(&self, tool: &Described) -> Option<(String, bool, Unsure)> {
+    fn why_open(
+        &self,
+        tool: &Described,
+        gives_up: Option<&GivesUp>,
+    ) -> Option<(String, bool, Unsure)> {
         let may_serve = |file: &str| self.services.may_serve(file, &tool.place.file);
+        let gives_up = gives_up.filter(|one| one.names.has(&tool.name));
+        let is_spared = |loose: &Loose| {
+            let key = (loose.unsure.place.clone(), loose.unsure.reason.clone());
+            gives_up.is_some_and(|one| one.spared.contains(&key))
+        };
         let shown = self
             .ends
             .dispatches
@@ -537,6 +550,7 @@ impl<'a> Comparison<'a> {
             .loose
             .iter()
             .filter(|l| l.names.has(&tool.name) && may_serve(&l.unsure.place.file))
+            .filter(|l| !is_spared(l))
             .map(|l| &l.unsure)
             .min_by_key(|u| (u.place.file != tool.place.file, &u.place));
         let unread = self

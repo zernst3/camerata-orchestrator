@@ -9,6 +9,7 @@ use super::beside;
 use super::by_names;
 use super::described::{Given, Own};
 use super::flow::Flow;
+use super::gives_up;
 use super::makers;
 use super::makers::code_behind;
 use super::objects::{code_of, constant, function, may_be_function, members, object};
@@ -370,9 +371,11 @@ fn build(
                 names.push(&pick.name);
             }
         }
+        let places: Vec<At> = picks.iter().map(|pick| pick.place).collect();
         let mut dispatch = Dispatch {
             runs: Vec::new(),
             uses_arguments: false,
+            gives_up: gives_up::of(flow, &places, runner.uses),
             place: Place::of(program, picks[0].place),
         };
         for name in names {

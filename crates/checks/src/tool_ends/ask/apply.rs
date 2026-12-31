@@ -454,6 +454,7 @@ fn put(ends: &mut ToolEnds, called: Line, run: Run) {
         ends.dispatches.push(Dispatch {
             runs: vec![run],
             uses_arguments: true,
+            gives_up: None,
             place: place(&called),
         });
     }

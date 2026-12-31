@@ -37,6 +37,7 @@ mod dispatch;
 mod documented;
 mod fits;
 mod flow;
+mod gives_up;
 mod held;
 mod inside;
 mod insists;

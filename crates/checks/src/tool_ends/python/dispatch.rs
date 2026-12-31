@@ -11,6 +11,7 @@ use super::by_names;
 use super::described::{Given, Own, Tables};
 use super::dicts::{code_of, dict, function, made_texts, may_be_function, members};
 use super::flow::{operator, Flow};
+use super::gives_up;
 use super::held::given_to_class;
 use super::makers::Takes;
 use super::own;
@@ -229,6 +230,7 @@ pub(super) fn read<'s>(
         Dispatch {
             runs: runs.map(|start| runner.run(start).0).collect(),
             uses_arguments: true,
+            gives_up: None,
             place: program.place(names[0].1),
         }
     });
@@ -344,9 +346,11 @@ fn build(
                 names.push(&pick.name);
             }
         }
+        let places: Vec<At> = picks.iter().map(|pick| pick.place).collect();
         let mut dispatch = Dispatch {
             runs: Vec::new(),
             uses_arguments: false,
+            gives_up: gives_up::of(flow, &places, runner.uses),
             place: program.place(picks[0].place),
         };
         for name in names {

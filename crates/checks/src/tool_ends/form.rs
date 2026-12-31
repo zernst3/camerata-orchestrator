@@ -378,7 +378,18 @@ pub struct Dispatch {
     /// Whether it does something with the arguments. Code that only shows a tool call on a page
     /// picks by the name as well and runs nothing.
     pub uses_arguments: bool,
+    /// Where it gives up at a name it does not know.
+    pub(super) gives_up: Option<GivesUp>,
     pub place: Place,
+}
+
+/// Code that picks a tool by its name always gives up at these names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivesUp {
+    pub(super) names: Names,
+    /// Other uses of the call, as [`Loose`] has them, on the way there and below. They run no tool
+    /// of such a name.
+    pub(super) spared: BTreeSet<(Place, String)>,
 }
 
 /// Code or a description that was not read.
