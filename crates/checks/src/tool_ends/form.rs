@@ -20,6 +20,8 @@ pub struct DescribedFields {
     pub whole: bool,
     /// It says that the model may give fields it does not name: `additionalProperties: true`.
     pub takes_more: bool,
+    /// Names in `required` that `properties` does not have. A model is hardly told about them.
+    pub only_required: BTreeSet<String>,
 }
 
 impl DescribedFields {
@@ -30,6 +32,21 @@ impl DescribedFields {
             about: BTreeMap::new(),
             whole: true,
             takes_more: false,
+            only_required: BTreeSet::new(),
+        }
+    }
+
+    /// Whether it says something about a field of this name.
+    pub(crate) fn describes(&self, name: &str) -> bool {
+        self.needed.contains_key(name) && !self.only_required.contains(name)
+    }
+
+    /// Note the names that must be there and have no words of their own.
+    pub(crate) fn note_only_required(&mut self, described: &BTreeSet<String>) {
+        if self.whole {
+            let names = self.needed.keys();
+            let names = names.filter(|name| !described.contains(*name));
+            self.only_required = names.cloned().collect();
         }
     }
 
@@ -40,6 +57,11 @@ impl DescribedFields {
         for key in other.needed.keys() {
             self.about.remove(key);
         }
+        self.only_required
+            .retain(|key| !other.needed.contains_key(key));
+        let only = other.only_required.iter();
+        let only = only.filter(|key| !self.needed.contains_key(*key));
+        self.only_required.extend(only.cloned());
         self.needed.extend(other.needed);
         self.about.extend(other.about);
     }
@@ -47,6 +69,7 @@ impl DescribedFields {
     pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.needed.retain(|key, _| keep(key));
         self.about.retain(|key, _| keep(key));
+        self.only_required.retain(|key| keep(key));
     }
 
     /// The code does not show the fields.

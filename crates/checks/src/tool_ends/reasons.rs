@@ -62,6 +62,8 @@ pub(super) fn description_goes_to(callee: &str) -> String {
 pub(super) const DESCRIPTION_USED: &str = "the description goes on in a way that is not followed";
 pub(super) const DAMAGED_DESCRIPTION: &str =
     "a part of the file that describes it could not be read";
+pub(super) const ONLY_REQUIRED: &str =
+    "the description says that a field must be given and does not say what it is";
 pub(super) const MAY_HAVE_MORE: &str = "the description may have more fields than the code shows";
 pub(super) const MAY_GIVE_MORE: &str =
     "the description lets the model give fields that it does not name";

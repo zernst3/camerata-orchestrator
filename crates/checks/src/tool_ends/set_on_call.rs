@@ -17,5 +17,7 @@ pub(super) const RUNS: &[&str] = &[
     "coroutine",
     "handler",
 ];
+/// Keys that only a record of a call that has run already has.
+pub(super) const RESULTS: &[&str] = &["result", "output"];
 /// Keys under which a tool call has its arguments.
 pub(super) const ARGUMENTS: &[&str] = &["args", "arguments", "input"];

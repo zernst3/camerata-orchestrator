@@ -451,6 +451,7 @@ pub(super) fn json_of(program: &Program<'_>, parts: Members<'_>) -> DescribedFie
         fields.takes_more = program.text(more) == "true";
         fields.whole &= matches!(program.text(more), "false" | "true");
     }
+    let described = fields.needed.keys().cloned().collect();
     if let Some(required) = parts.get("required") {
         let needed = match needs_all {
             true => needed.into_iter().flatten().collect(),
@@ -460,6 +461,7 @@ pub(super) fn json_of(program: &Program<'_>, parts: Members<'_>) -> DescribedFie
             fields.needed.insert(name, true);
         }
     }
+    fields.note_only_required(&described);
     fields
 }
 

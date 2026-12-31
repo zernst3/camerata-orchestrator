@@ -7,7 +7,7 @@ use super::flow::Flow;
 use super::roles::Role;
 use crate::client_server::syntax::At;
 use crate::tool_ends::added::{Added, By};
-use crate::tool_ends::set_on_call::{ARGUMENTS, RUNS};
+use crate::tool_ends::set_on_call::{ARGUMENTS, RESULTS, RUNS};
 
 /// What is set at one place: its keys, for the tools whose calls get there.
 pub(super) struct SetOnCall<'s>(Vec<(At, Added<&'s str>)>);
@@ -18,6 +18,17 @@ impl<'s> SetOnCall<'s> {
         for (file, module) in flow.program.files() {
             let tree = &module.tree;
             let here = |node| At { file, node };
+            let has_run = |pair| {
+                let mut beside = tree.children(tree.parent(pair));
+                beside.any(|one| {
+                    let name = match tree.kind(one) {
+                        "pair" => tree.child(one, "key").map(|key| tree.text(key)),
+                        "shorthand_property_identifier" => Some(tree.text(one)),
+                        _ => None,
+                    };
+                    name.is_some_and(|name| RESULTS.contains(&name))
+                })
+            };
             let set_in = |node| match flow.roles.of(here(node)) {
                 Some(Role::Args(added)) if !added.is_empty() => Some((here(node), added)),
                 _ => None,
@@ -36,7 +47,7 @@ impl<'s> SetOnCall<'s> {
                 match tree.kind(node) {
                     "pair" => {
                         let key = tree.child(node, "key").map(|key| tree.text(key));
-                        if key.is_some_and(|key| ARGUMENTS.contains(&key)) {
+                        if key.is_some_and(|key| ARGUMENTS.contains(&key)) && !has_run(node) {
                             found.extend(tree.child(node, "value").and_then(set_in));
                         }
                     }

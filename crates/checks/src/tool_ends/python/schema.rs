@@ -90,6 +90,7 @@ pub(super) fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
         fields.takes_more = program.source(more) == "True";
         fields.whole &= matches!(program.source(more), "False" | "True");
     }
+    let described = fields.needed.keys().cloned().collect();
     if let Some(Value::Code(list)) = parts.get("required").map(|r| program.value(r)) {
         let names = program
             .tree(list.file)
@@ -99,6 +100,7 @@ pub(super) fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
             .filter_map(|node| program.text(At { node, ..list }));
         fields.needed.extend(names.map(|name| (name, true)));
     }
+    fields.note_only_required(&described);
     fields
 }
 

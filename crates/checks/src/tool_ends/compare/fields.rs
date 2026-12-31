@@ -109,7 +109,11 @@ impl<'a> Comparison<'a> {
         let before = self.found.not_compared.len();
         for run in runs {
             for (field, read) in &run.reads {
-                let has = |d: &&&Described| d.fields.needed.contains_key(field);
+                let is_as_written = |d: &Described| d.changed.is_none() && d.added.is_empty();
+                let has = |d: &&&Described| {
+                    d.fields.describes(field)
+                        || (!is_as_written(d) && d.fields.needed.contains_key(field))
+                };
                 let with = same_name.iter().filter(has).count();
                 if with == same_name.len() || !told.insert(field) {
                     continue;
@@ -140,6 +144,22 @@ impl<'a> Comparison<'a> {
                 // With a default the wish of the model is lost all the same when it stands under
                 // another spelling.
                 let is_plain = has_default && !is_spelling && swapped.is_none();
+                let mut described = same_name.iter();
+                if described.any(|d| d.fields.only_required.contains(field)) {
+                    if is_plain {
+                        continue;
+                    }
+                    if described_instead.is_none() {
+                        is_silent = false;
+                        let stuck = Unsure {
+                            place: read.place.clone(),
+                            reason: ONLY_REQUIRED.to_string(),
+                        };
+                        let reason = format!("the description says that `{field}` must be given and does not say what it is, and the code reads it in {place}");
+                        self.open(tool, reason, stuck);
+                        continue;
+                    }
+                }
                 if let Some(unread) = may_be_one.filter(|_| is_plain && !is_old) {
                     is_silent = false;
                     let stuck = Unsure {
@@ -346,6 +366,7 @@ fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<(&'a str
     let described: BTreeSet<&str> = same_name
         .iter()
         .flat_map(|d| d.fields.needed.keys().map(String::as_str))
+        .filter(|name| same_name.iter().any(|d| d.fields.describes(name)))
         .collect();
     let read: BTreeSet<&str> = runs
         .iter()

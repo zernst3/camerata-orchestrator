@@ -8,11 +8,24 @@ use super::dicts::{dict, members};
 use super::flow::Flow;
 use super::roles::Role;
 use crate::client_server::syntax::At;
+use crate::extract::python_program::PythonProgram;
 use crate::tool_ends::added::{Added, By, ANY};
-use crate::tool_ends::set_on_call::{ARGUMENTS, RUNS};
+use crate::tool_ends::set_on_call::{ARGUMENTS, RESULTS, RUNS};
 
 /// What is set at one place: its keys, for the tools whose calls get there.
 pub(super) struct SetOnCall(Vec<(At, Added<String>)>);
+
+/// Whether the result of the call stands beside this part of it.
+fn has_run(program: &PythonProgram<'_>, pair: At) -> bool {
+    let Some(tree) = program.tree(pair.file) else {
+        return false;
+    };
+    tree.children(tree.parent(pair.node)).any(|node| {
+        let key = tree.child(node, "key").filter(|_| tree.is(node, "pair"));
+        let key = key.and_then(|node| program.text(At { node, ..pair }));
+        key.is_some_and(|key| RESULTS.contains(&key.as_str()))
+    })
+}
 
 impl SetOnCall {
     pub(super) fn of(flow: &Flow<'_, '_, '_>) -> Self {
@@ -39,7 +52,7 @@ impl SetOnCall {
         // `tool.invoke({**call, "args": {**call["args"], "state": state}})`.
         for pair in program.all("pair") {
             let key = program.child(pair, "key").and_then(|key| program.text(key));
-            if key.is_some_and(|key| ARGUMENTS.contains(&key.as_str())) {
+            if key.is_some_and(|key| ARGUMENTS.contains(&key.as_str())) && !has_run(program, pair) {
                 program.child(pair, "value").into_iter().for_each(&mut add);
             }
         }
