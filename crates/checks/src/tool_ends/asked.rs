@@ -66,9 +66,11 @@ pub(super) fn is_asked(tree: &Syntax<'_>, value: NodeId) -> bool {
             // `z.string().nullable().parse(args.revision)` looks at it.
             "arguments" => {
                 let callee = tree.child(tree.parent(up), "function");
-                let callee = callee.map_or("", |callee| tree.text(callee));
-                return callee != "JSON.parse"
-                    && (callee.ends_with(".parse") || callee.ends_with(".safeParse"));
+                if !callee.is_some_and(|callee| asks_a_list(tree, callee)) {
+                    let callee = callee.map_or("", |callee| tree.text(callee));
+                    return callee != "JSON.parse"
+                        && (callee.ends_with(".parse") || callee.ends_with(".safeParse"));
+                }
             }
             "statement_block"
             | "block"
@@ -83,6 +85,20 @@ pub(super) fn is_asked(tree: &Syntax<'_>, value: NodeId) -> bool {
         node = up;
     }
     false
+}
+
+/// `["web", "own"].includes`, `KINDS.includes`, `kinds.has`: the call is a comparison with several.
+/// A text that is asked whether it includes something is not.
+fn asks_a_list(tree: &Syntax<'_>, callee: NodeId) -> bool {
+    let method = tree.child(callee, "property").map_or("", |m| tree.text(m));
+    let is_list = |on: NodeId| {
+        let name = tree.text(on);
+        let has = |is: fn(char) -> bool| name.chars().any(is);
+        name.starts_with('[')
+            || name.starts_with("([")
+            || (tree.is(on, "identifier") && has(char::is_uppercase) && !has(char::is_lowercase))
+    };
+    method == "has" || (method == "includes" && tree.child(callee, "object").is_some_and(is_list))
 }
 
 /// `one.line + 1`.

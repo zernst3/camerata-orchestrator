@@ -190,6 +190,10 @@ impl<'p, 's> Roles<'p, 's> {
         inner: At,
     ) -> Option<(&'s str, By, bool)> {
         let tree = &module.tree;
+        // `{ kind: way }` only gives it another name.
+        if !tree.kind(inner.node).ends_with("_pattern") {
+            return None;
+        }
         let up = tree.parent(inner.node);
         let has_default = tree.is(up, "assignment_pattern") && tree.field(inner.node) == "left";
         let pair = if has_default { tree.parent(up) } else { up };

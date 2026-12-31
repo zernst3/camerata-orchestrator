@@ -102,7 +102,14 @@ impl<'s> Roles<'_, 's> {
                         Some(Role::Args(more)) => more,
                         // Parsed, or checked, and nothing more.
                         Some(_) => continue,
-                        None if self.sets_no_field(module, At { file, node }) => continue,
+                        None if self.sets_no_field(
+                            module,
+                            tree.text(*place),
+                            At { file, node },
+                        ) =>
+                        {
+                            continue
+                        }
                         None => {
                             let mut any = Added::default();
                             any.set(ANY, false);
@@ -137,12 +144,26 @@ impl<'s> Roles<'_, 's> {
     }
 
     /// Whether a value that takes the place of the arguments brings no field of its own: a plain
-    /// text, or a text that is parsed, `call.params = parsedJson(call.params)`.
-    fn sets_no_field(&self, module: &Module<'s>, value: At) -> bool {
+    /// text, or a text that is parsed, `call.params = parsedJson(call.params)`. `place`: how the
+    /// arguments are written there.
+    fn sets_no_field(&self, module: &Module<'s>, place: &str, value: At) -> bool {
         let tree = &module.tree;
         let node = module.bare(value.node);
         match tree.kind(node) {
             "string" | "null" | "undefined" => true,
+            "object" => tree.children(node).next().is_none(),
+            "member_expression" => tree.text(node) == place,
+            // `isText ? parsedJson(call.params) : {}`, `parsedJson(call.params) ?? {}`
+            kind @ ("ternary_expression" | "binary_expression") => {
+                let sides = match kind {
+                    "ternary_expression" => ["consequence", "alternative"],
+                    _ => ["left", "right"],
+                };
+                let sides = sides.map(|side| tree.child(node, side));
+                sides.into_iter().all(|side| {
+                    side.is_some_and(|node| self.sets_no_field(module, place, At { node, ..value }))
+                })
+            }
             "call_expression" => {
                 let callee = tree.child(node, "function");
                 callee.is_some_and(|callee| is_parsing(tree.text(callee)))

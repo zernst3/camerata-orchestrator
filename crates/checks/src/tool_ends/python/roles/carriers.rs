@@ -147,7 +147,14 @@ impl<'s> Roles<'_, 's> {
                     Some(node) => match self.of(At { file, node }) {
                         Some(Role::Args(more)) => more,
                         Some(_) => continue,
-                        None if self.sets_no_field(tree, At { file, node }) => continue,
+                        None if self.sets_no_field(
+                            tree,
+                            tree.text(place.node),
+                            At { file, node },
+                        ) =>
+                        {
+                            continue
+                        }
                         None => {
                             let mut any = Added::default();
                             any.set(ANY.to_string(), false);
@@ -162,10 +169,24 @@ impl<'s> Roles<'_, 's> {
     }
 
     /// Whether a value that takes the place of the arguments brings no field of its own: a plain
-    /// text, or a text that is parsed, `call.params = parsed_json(call.params)`.
-    fn sets_no_field(&self, tree: &Syntax<'_>, value: At) -> bool {
+    /// text, or a text that is parsed, `call.params = parsed_json(call.params)`. `place`: how the
+    /// arguments are written there.
+    fn sets_no_field(&self, tree: &Syntax<'_>, place: &str, value: At) -> bool {
+        let sets_none = |node| self.sets_no_field(tree, place, At { node, ..value });
         match tree.kind(value.node) {
             "string" | "none" => true,
+            "dictionary" => tree.children(value.node).next().is_none(),
+            "attribute" => tree.text(value.node) == place,
+            "parenthesized_expression" => tree.children(value.node).all(sets_none),
+            // `parsed_json(call.params) or {}`
+            "boolean_operator" => ["left", "right"]
+                .iter()
+                .all(|side| tree.child(value.node, side).is_some_and(sets_none)),
+            // `parsed_json(call.params) if is_text else {}`: the middle one only decides.
+            "conditional_expression" => tree
+                .children(value.node)
+                .enumerate()
+                .all(|(at, node)| at == 1 || sets_none(node)),
             "call" => {
                 let callee = tree.child(value.node, "function");
                 callee.is_some_and(|callee| is_parsing(tree.text(callee)))

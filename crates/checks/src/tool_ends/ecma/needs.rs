@@ -6,7 +6,7 @@ use super::too_late::{is_one_or_other, is_too_late};
 use super::types;
 use crate::client_server::syntax::module::{is_function, Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program};
+use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::tool_ends::form::Need;
 
 /// Enclosing expressions looked at for what is done with one value.
@@ -438,9 +438,26 @@ fn as_argument(
     Goes::Into(Some(match last {
         "Boolean" | "isArray" | "isNaN" | "isInteger" | "isSafeInteger" | "isFinite" => Need::Copes,
         "push" | "stringify" | "unshift" => ends(converted),
+        // `["web", "own"].includes(args.kind)` is `===` for several. In a text, `undefined` would
+        // be looked for as a word.
+        "has" => Need::HandedOn,
+        "includes" | "indexOf" if is_of_a_list(program, module, call) => Need::HandedOn,
         _ if index == 0 && converted.is_none() => Need::Taken,
         _ => ends(converted),
     }))
+}
+
+/// Whether the method that is called at `call` is one of a list that the code shows.
+fn is_of_a_list(program: &Program<'_>, module: &Module<'_>, call: At) -> bool {
+    let callee = module.tree.child(call.node, "function");
+    let on = callee.and_then(|callee| module.tree.child(module.bare(callee), "object"));
+    let list = on.map(|on| {
+        program.value(At {
+            node: module.bare(on),
+            ..call
+        })
+    });
+    matches!(list, Some(Value::Code(list)) if program.kind(list) == "array")
 }
 
 /// Whether a callee, as written, only writes something down.

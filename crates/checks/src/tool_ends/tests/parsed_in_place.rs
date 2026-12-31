@@ -39,6 +39,8 @@ fn a_text_that_is_parsed_in_its_place_sets_no_field() {
         "result.call.arguments = safeJsonParse(result.call.arguments, {});",
         "result.call.arguments = JSON.parse(result.call.arguments);",
         "result.call.arguments = \"\";",
+        "result.call.arguments = result.call.arguments.trim() ? safeJsonParse(result.call.arguments, 1) : {};",
+        "result.call.arguments = safeJsonParse(result.call.arguments) ?? result.call.arguments;",
     ] {
         assert_eq!(ecma(then, "berth", ""), (0, 0), "{then}");
         assert_eq!(ecma(then, "quay", ""), (1, 0), "{then}");
@@ -63,6 +65,8 @@ fn a_function_of_the_app_that_only_parses_is_read() {
 fn what_else_takes_the_place_of_the_arguments_may_set_the_field() {
     let load = "result.call.arguments = load(result.call.arguments);";
     assert_eq!(ecma(load, "quay", ""), (0, 1));
+    let either = "result.call.arguments = ready ? {} : load(result.call.arguments);";
+    assert_eq!(ecma(either, "quay", ""), (0, 1));
     let own = "result.call.arguments = safeJsonParse(result.call.arguments);";
     let sets = "export function safeJsonParse(text) { const made = JSON.parse(text); made.quay = nearest(); return made; }";
     assert_eq!(ecma(own, "quay", sets).0, 0);
@@ -113,12 +117,16 @@ fn the_same_in_python() {
         "call.arguments = safe_json_loads(call.arguments)",
         "call.arguments = json.loads(call.arguments)",
         "call.arguments = \"\"",
+        "call.arguments = safe_json_loads(call.arguments) if call.arguments else {}",
+        "call.arguments = (json.loads(call.arguments) or call.arguments)",
     ] {
         assert_eq!(python(then, "berth", ""), (0, 0), "{then}");
         assert_eq!(python(then, "quay", ""), (1, 0), "{then}");
     }
     let load = "call.arguments = load(call.arguments)";
     assert_eq!(python(load, "quay", ""), (0, 1));
+    let either = "call.arguments = {} if ready else load(call.arguments)";
+    assert_eq!(python(either, "quay", ""), (0, 1));
     let own = "call.arguments = safe_json_loads(call.arguments)";
     let sets = "import json\ndef safe_json_loads(text):\n    made = json.loads(text)\n    made[\"quay\"] = nearest()\n    return made\n";
     assert_eq!(python(own, "quay", sets).0, 0);

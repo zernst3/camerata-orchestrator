@@ -95,6 +95,7 @@ mod trial;
 mod turns;
 mod two_halves;
 mod two_schemas;
+mod under_a_new_name;
 mod unsure_ecma;
 mod unsure_python;
 mod values_ecma;
