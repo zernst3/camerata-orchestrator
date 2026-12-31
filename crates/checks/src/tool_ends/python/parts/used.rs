@@ -336,8 +336,16 @@ impl<'s> Parts<'_, 's> {
         }
         let is_known = name.is_some_and(|name| TOOLS.contains(&name))
             || self.is_request(at)
+            || self.is_a_message(at)
             || self.goes_into_a_field(call, at);
         (!is_known).then(lost)?
+    }
+
+    /// `JSONResponse({"jsonrpc": "2.0", "id": id, "result": result})`: the answer of a server of
+    /// the protocol.
+    fn is_a_message(&self, at: At) -> bool {
+        let message = dict(self.program, at);
+        message.is_some_and(|at| members(self.program, at).get("jsonrpc").is_some())
     }
 
     /// `client.agents.create(**spec)` of a package: its tools go to a model.

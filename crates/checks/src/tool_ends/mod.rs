@@ -21,6 +21,7 @@ mod added;
 mod arms;
 pub mod ask;
 mod asked;
+mod by_hand;
 pub mod compare;
 mod ecma;
 mod entered;

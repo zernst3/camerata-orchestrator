@@ -5,10 +5,12 @@
 //! `setRequestHandler`, `types.d.ts` `ListToolsRequestSchema`, `CallToolRequestSchema`): the
 //! message is `{ method, params: { name, arguments } }`, and the arguments are an object.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::objects::{constant, function, members, object};
+use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::tool_ends::by_hand::Answers;
 
 const HANDLES: &str = "setRequestHandler";
 
@@ -36,6 +38,8 @@ pub(super) struct Handlers {
     pub(super) hidden_calls: Vec<At>,
     /// Where servers get them.
     pub(super) servers: BTreeSet<FileId>,
+    /// The code that reads the messages without a package.
+    by_hand: HashMap<FileId, Answers>,
 }
 
 impl Handlers {
@@ -48,6 +52,10 @@ impl Handlers {
                 if let Some((message, handler)) = handled(program, call) {
                     found.add(program, call, message, handler);
                 }
+            }
+            let answers = Answers::of(&module.tree);
+            if !answers.calls.is_empty() {
+                found.add_by_hand(program, file, answers);
             }
         }
         found
@@ -78,6 +86,27 @@ impl Handlers {
         self.lists.extend(lists);
     }
 
+    /// `case "tools/list": return { tools }`.
+    fn add_by_hand(&mut self, program: &Program<'_>, file: FileId, answers: Answers) {
+        self.servers.insert(file);
+        let Some(module) = program.module(file) else {
+            return;
+        };
+        for region in &answers.lists {
+            let within = module.tree.subtree(*region);
+            let objects = within.filter(|node| module.tree.is(*node, "object"));
+            let lists = objects.filter_map(|node| members(program, At { file, node }).get("tools"));
+            self.lists.extend(lists);
+        }
+        self.by_hand.insert(file, answers);
+    }
+
+    /// Whether `at` runs because a message that is read without a package calls a tool.
+    pub(super) fn is_in_a_call(&self, tree: &Syntax<'_>, at: At) -> bool {
+        let answers = self.by_hand.get(&at.file);
+        answers.is_some_and(|answers| answers.is_in_a_call(tree, at.node))
+    }
+
     /// Whether the first parameter of a function is the message that asks for a tool.
     pub(super) fn takes_a_call(&self, function: At) -> bool {
         self.calls.contains(&function)
@@ -85,7 +114,8 @@ impl Handlers {
 
     /// The files with functions that run tools.
     pub(super) fn files(&self) -> impl Iterator<Item = FileId> + '_ {
-        self.calls.iter().map(|code| code.file)
+        let by_hand = self.by_hand.keys().copied();
+        self.calls.iter().map(|code| code.file).chain(by_hand)
     }
 
     /// The files that such a server takes something from, itself or through others.

@@ -257,10 +257,16 @@ impl<'s> Parts<'_, 's> {
                 return None;
             }
         }
-        if self.is_request(at) || only_asks(module, call.node) {
+        if self.is_request(at) || self.is_a_message(at) || only_asks(module, call.node) {
             return None;
         }
         Some((level.lost(), description_goes_to(text)))
+    }
+
+    /// `res.json({ jsonrpc: "2.0", id, result })`: the answer of a server of the protocol.
+    fn is_a_message(&self, at: At) -> bool {
+        let message = object(self.program, at);
+        message.is_some_and(|at| members(self.program, at).get("jsonrpc").is_some())
     }
 
     /// Whether an argument is a request that gives a model its tools.

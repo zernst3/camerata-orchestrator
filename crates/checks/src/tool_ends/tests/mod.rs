@@ -73,6 +73,7 @@ mod patterns;
 mod picked_by_name;
 mod protocol;
 mod put_around;
+mod read_by_hand;
 mod read_from;
 mod refused_by_hand;
 mod refused_texts;

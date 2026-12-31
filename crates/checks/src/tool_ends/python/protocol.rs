@@ -7,12 +7,14 @@
 //! get a context and the `params` of the message; `server.add_request_handler("tools/call", type,
 //! code)` takes the same functions.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::dicts::{function, members};
 use super::roles::Role;
+use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{PythonProgram, Value};
+use crate::tool_ends::by_hand::Answers;
 
 /// The class of such a server, by its full name.
 const SERVERS: &[&str] = &[
@@ -32,11 +34,21 @@ pub(super) struct Handlers {
     pub(super) hidden: Vec<At>,
     /// Where servers get them.
     pub(super) servers: BTreeSet<FileId>,
+    /// The code that reads the messages without a package.
+    by_hand: BTreeMap<FileId, Answers>,
+    /// What stands for the tools in its answers.
+    tools: Vec<At>,
 }
 
 impl Handlers {
     pub(super) fn new(program: &PythonProgram<'_>) -> Self {
         let mut found = Handlers::default();
+        for (file, tree) in program.files() {
+            let answers = Answers::of(tree);
+            if !answers.calls.is_empty() {
+                found.add_by_hand(program, file, answers);
+            }
+        }
         let servers: Vec<At> = program
             .all("call")
             .filter(|call| is_a_server(program, *call))
@@ -44,7 +56,8 @@ impl Handlers {
         if servers.is_empty() {
             return found;
         }
-        found.servers = servers.iter().map(|server| server.file).collect();
+        let files = servers.iter().map(|server| server.file);
+        found.servers.extend(files);
         for code in program.all("function_definition") {
             found.decorated(program, code);
         }
@@ -76,6 +89,32 @@ impl Handlers {
             }
         }
         found
+    }
+
+    /// `if method == "tools/list": return {.., "result": {"tools": TOOLS}}`.
+    fn add_by_hand(&mut self, program: &PythonProgram<'_>, file: FileId, answers: Answers) {
+        self.servers.insert(file);
+        let Some(tree) = program.tree(file) else {
+            return;
+        };
+        for region in &answers.lists {
+            let within = tree.subtree(*region);
+            let dicts = within.filter(|node| tree.is(*node, "dictionary"));
+            let lists = dicts.filter_map(|node| members(program, At { file, node }).get("tools"));
+            self.tools.extend(lists);
+        }
+        self.by_hand.insert(file, answers);
+    }
+
+    /// Whether `at` runs because a message that is read without a package calls a tool.
+    pub(super) fn is_in_a_call(&self, tree: &Syntax<'_>, at: At) -> bool {
+        let answers = self.by_hand.get(&at.file);
+        answers.is_some_and(|answers| answers.is_in_a_call(tree, at.node))
+    }
+
+    /// The files that read such messages.
+    pub(super) fn files(&self) -> impl Iterator<Item = FileId> + '_ {
+        self.by_hand.keys().copied()
     }
 
     /// `server.add_request_handler("tools/list", type, code)`.
@@ -163,7 +202,7 @@ impl Handlers {
             let tools = result.and_then(|at| members(program, at).get("tools"));
             tools.unwrap_or(at)
         });
-        let mut found: Vec<At> = tools.collect();
+        let mut found: Vec<At> = tools.chain(self.tools.iter().copied()).collect();
         found.sort_unstable();
         found
     }

@@ -92,6 +92,7 @@ pub(super) struct Roles<'p, 's> {
     /// The classes of the repository that keep a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
     held: Held,
+    handlers: &'p Handlers,
 }
 
 /// A place that sets keys in a dict.
@@ -102,7 +103,7 @@ struct Write {
 }
 
 impl<'p, 's> Roles<'p, 's> {
-    pub(super) fn new(program: &'p PythonProgram<'s>, handlers: &Handlers) -> Self {
+    pub(super) fn new(program: &'p PythonProgram<'s>, handlers: &'p Handlers) -> Self {
         let calls = handlers.calls.iter().cloned();
         let handed = calls.map(|(code, index, role)| ((code, index), role));
         Roles {
@@ -116,13 +117,16 @@ impl<'p, 's> Roles<'p, 's> {
             helpers: RefCell::default(),
             carriers: RefCell::default(),
             held: Held::default(),
+            handlers,
         }
     }
 
     /// The files with functions that something hands a part of a tool call, always in one order:
     /// what a place is said to be can depend on which one is looked at first.
     pub(super) fn files_handed(&self) -> BTreeSet<FileId> {
-        self.handed.borrow().keys().map(|(to, _)| to.file).collect()
+        let handed = self.handed.borrow();
+        let handed = handed.keys().map(|(to, _)| to.file);
+        handed.chain(self.handlers.files()).collect()
     }
 
     pub(super) fn held(&self) -> &Held {
@@ -246,9 +250,32 @@ impl<'p, 's> Roles<'p, 's> {
         self.known.ask(at, &|at| {
             let tree = self.program.tree(at.file)?;
             let found = self.look(tree, at);
+            let found = found.or_else(|| self.asked_by_hand(tree, at));
             // `args["id"] = ..` writes it.
             found.filter(|role| !matches!(role, Role::Field(..)) || !is_set(tree, at.node))
         })
+    }
+
+    /// `params` where the code has asked whether the message calls a tool.
+    fn asked_by_hand(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
+        let is_params = match tree.kind(at.node) {
+            "identifier" => tree.text(at.node) == "params",
+            "attribute" => tree.text(tree.child(at.node, "attribute")?) == "params",
+            "subscript" => {
+                tree.text(tree.child(at.node, "subscript")?)
+                    .trim_matches(['"', '\''])
+                    == "params"
+            }
+            // `message.get("params", {})`.
+            "call" => {
+                let callee = tree.child(at.node, "function")?;
+                let first = self.program.arguments(at).first()?.value;
+                tree.child(callee, "attribute").map(|m| tree.text(m)) == Some("get")
+                    && tree.text(first).trim_matches(['"', '\'']) == "params"
+            }
+            _ => false,
+        };
+        (is_params && self.handlers.is_in_a_call(tree, at)).then_some(Role::Asked)
     }
 
     fn look(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {

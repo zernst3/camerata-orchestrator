@@ -248,8 +248,22 @@ impl<'p, 's> Roles<'p, 's> {
             let is_set = tree.field(at.node) == "left"
                 && tree.is(tree.parent(at.node), "assignment_expression");
             let found = self.look(module, at);
+            let found = found.or_else(|| self.asked_by_hand(module, at));
             found.filter(|role| !is_set || !matches!(role, Role::Field(..)))
         })
+    }
+
+    /// `params` where the code has asked whether the message calls a tool.
+    fn asked_by_hand(&self, module: &Module<'s>, at: At) -> Option<Role<'s>> {
+        let tree = &module.tree;
+        let name = match tree.kind(at.node) {
+            "identifier" => Some(at.node),
+            "member_expression" => tree.child(at.node, "property"),
+            "subscript_expression" => tree.child(at.node, "index"),
+            _ => None,
+        };
+        let is_params = plain_key(tree.text(name?)) == "params";
+        (is_params && self.handlers.is_in_a_call(tree, at)).then_some(Role::Asked)
     }
 
     fn look(&self, module: &Module<'s>, at: At) -> Option<Role<'s>> {
