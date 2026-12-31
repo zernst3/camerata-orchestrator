@@ -467,7 +467,7 @@ fn texts(program: &Program<'_>, at: At) -> Vec<String> {
 }
 
 /// The schema in `z.toJSONSchema(schema)`, `zodToJsonSchema(schema)` or `jsonSchema(schema)`.
-fn converted(program: &Program<'_>, call: At) -> Option<At> {
+pub(super) fn converted(program: &Program<'_>, call: At) -> Option<At> {
     let module = program.module(call.file)?;
     let callee = module.tree.child(call.node, "function")?;
     let Value::Outside(outside) = program.value(At {

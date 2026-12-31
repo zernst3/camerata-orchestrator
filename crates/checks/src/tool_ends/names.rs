@@ -12,6 +12,13 @@ pub struct Names {
 }
 
 impl Names {
+    /// Whether code that runs for these names runs for most of `all` tools, such as code that
+    /// notes each call down.
+    pub(super) fn are_most_of(&self, all: usize) -> bool {
+        self.listed()
+            .is_none_or(|names| names.len() > 2 && names.len() * 2 > all)
+    }
+
     /// Any name.
     pub(crate) fn all() -> Self {
         Names {

@@ -110,6 +110,8 @@ struct Found<'n> {
     below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
     uses_arguments: bool,
+    /// Whether code that does not run for most tools does.
+    uses_them_itself: bool,
     /// The calls that lead to the code of the tool, by the function they stand in.
     ways: HashMap<At, Vec<At>>,
     /// Functions that only run where none of these calls does, see [`are_apart`].
@@ -151,6 +153,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             entered: Vec::new(),
             below: HashSet::new(),
             uses_arguments: false,
+            uses_them_itself: false,
             ways: HashMap::new(),
             aside: HashSet::new(),
             other_way: None,
@@ -223,13 +226,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let is_own = found.start.within.is_some();
         let described = self.described.get(name);
         // Code for every tool notes something down, and that of this one takes no arguments.
-        let is_bare = described.is_some_and(BTreeSet::is_empty) && !found.uses_arguments;
+        let is_bare = described.is_some_and(BTreeSet::is_empty) && !found.uses_them_itself;
         let described = described.filter(|all| !all.is_empty());
         // The other end of a field with a wrong name is one that no code is seen to take. When
         // each has its place, what goes on out of sight hides nothing of that kind.
         let is_explained = |one: &Use| {
-            let is_shared = one.names.listed().is_none_or(|names| names.len() > 1);
-            (is_bare && is_shared)
+            (is_bare && one.names.are_most_of(self.described.len()))
                 || described.is_some_and(|fields| {
                     let mut fields = fields.iter();
                     fields.all(|key| found.reads.contains_key(key) || one.takes.contains(key))
@@ -447,6 +449,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
         self.down(function, left, found);
     }
 
+    /// Whether the code at `at` runs for few of the tools.
+    fn is_for_few(&self, at: At) -> bool {
+        !self.flow.names(at).are_most_of(self.described.len())
+    }
+
     /// Note whether `function` only runs aside. One that runs both ways does not.
     fn goes_into(&self, function: At, is_aside: bool, found: &mut Found<'_>) {
         if is_aside && !found.seen.has(function) {
@@ -616,6 +623,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }
         }
         found.uses_arguments |= is_for_it;
+        found.uses_them_itself |= is_for_it && self.is_for_few(call);
     }
 
     /// What one place says.
@@ -734,6 +742,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             _ => {}
         }
         found.uses_arguments |= is_for_it;
+        found.uses_them_itself |= is_for_it && self.is_for_few(at);
     }
 
     /// The parameters of `function` that `call` fills with fields.

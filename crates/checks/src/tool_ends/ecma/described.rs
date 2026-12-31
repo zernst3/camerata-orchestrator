@@ -392,7 +392,10 @@ impl<'s> Reader<'_, 's> {
         schemas: &[&str],
         sure: bool,
     ) -> Element {
-        let schema = schemas.iter().find_map(|key| parts.get(key));
+        let checked = schemas.iter().find_map(|key| parts.get(key));
+        let told = own::told_by_its_maker(self.program, code).and_then(|key| parts.get(key));
+        let told = told.filter(|told| Some(*told) != checked);
+        let schema = told.or(checked);
         let is_tool = match schema {
             Some(schema) => is_schema(self.program, schema),
             None => sure,
@@ -408,7 +411,12 @@ impl<'s> Reader<'_, 's> {
         let Some(name) = self.name(code, name) else {
             return Element::NotShown;
         };
-        let fields = schema.map_or_else(DescribedFields::none, |s| fields(self.program, s));
+        let mut fields_of = schema.map_or_else(DescribedFields::none, |s| fields(self.program, s));
+        if told.is_some() {
+            let checked = checked.map(|checked| fields(self.program, checked));
+            fields_of = own::after_its_check(fields_of, checked.as_ref());
+        }
+        let fields = fields_of;
         let held = code_of(self.program, parts)
             .or_else(|| outer.and_then(|outer| code_of(self.program, outer)));
         let by = match held {

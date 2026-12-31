@@ -3,8 +3,8 @@
 
 use super::objects::{code_of, constant, members, object, Members};
 use super::roles::parameter_name;
-use super::schema::{fields_shown, is_zod};
-use crate::client_server::syntax::{plain_key, At, Program};
+use super::schema::{converted, fields_shown, is_zod};
+use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::tool_ends::form::DescribedFields;
 
 /// The keys such a tool has its schema under.
@@ -58,7 +58,13 @@ pub(super) fn of_object<'s>(program: &Program<'s>, code: At) -> Option<OwnTool<'
     let parts = members(program, code);
     parts.get("description")?;
     let held = code_of(program, &parts)?;
-    let fields = schema(program, &parts)?;
+    let fields = schema(program, &parts);
+    let told = told_by_its_maker(program, code).and_then(|key| parts.get(key));
+    let told = told.and_then(|at| fields_shown(program, at));
+    let fields = match told {
+        Some(told) => after_its_check(told, fields.as_ref()),
+        None => fields?,
+    };
     let name = match parts.get("name") {
         Some(name) => name,
         None => name_before(program, code)?,
@@ -68,6 +74,75 @@ pub(super) fn of_object<'s>(program: &Program<'s>, code: At) -> Option<OwnTool<'
         fields,
         code: held,
     })
+}
+
+/// The fields that a model is told, as the code finds them once `checked` has gone over them: a
+/// default stands in for what is missing, and a value may be another one.
+pub(super) fn after_its_check(
+    mut told: DescribedFields,
+    checked: Option<&DescribedFields>,
+) -> DescribedFields {
+    let nothing = DescribedFields::not_shown();
+    let checked = checked.unwrap_or(&nothing);
+    for (key, about) in &mut told.about {
+        let there = checked.about.get(key);
+        about.may_miss &= match checked.needed.get(key) {
+            // It refuses the call.
+            Some(true) => true,
+            Some(false) => there.is_some_and(|there| there.may_miss),
+            None => checked.whole,
+        };
+        let is_same = there.is_some_and(|there| there.kind == about.kind)
+            || (checked.whole && !checked.needed.contains_key(key));
+        if !is_same {
+            about.kind = None;
+            about.values = None;
+            about.inside = None;
+        }
+    }
+    told
+}
+
+/// The key of the schema that a model is told, where the function that takes the object at `code`
+/// says so: `define({ shown, checked, .. })` with `z.toJSONSchema(options.shown)` in it.
+pub(super) fn told_by_its_maker<'s>(program: &Program<'s>, code: At) -> Option<&'s str> {
+    let module = program.module(code.file)?;
+    let list = module.tree.parent(code.node);
+    let is_first = module.tree.children(list).next() == Some(code.node);
+    if !module.tree.is(list, "arguments") || !is_first {
+        return None;
+    }
+    let call = At {
+        node: module.tree.parent(list),
+        ..code
+    };
+    let maker = program.callee(call)?;
+    let module = program.module(maker.file)?;
+    let (start, end) = module.tree.span(maker.node);
+    let calls = module.calls.iter().filter(|call| {
+        let (from, to) = module.tree.span(**call);
+        start <= from && to <= end
+    });
+    let mut keys = calls.filter_map(|call| {
+        let given = converted(
+            program,
+            At {
+                node: *call,
+                ..maker
+            },
+        )?;
+        match program.value(given) {
+            Value::Param(file, param) if file == maker.file && param.function == maker.node => {
+                match param.path.as_slice() {
+                    [key] if param.index == 0 => Some(*key),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    });
+    let key = keys.next()?;
+    keys.all(|other| other == key).then_some(key)
 }
 
 pub(super) fn schema(program: &Program<'_>, parts: &Members<'_>) -> Option<DescribedFields> {

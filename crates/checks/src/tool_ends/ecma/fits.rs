@@ -419,8 +419,14 @@ impl<'s> Fits<'_, '_, 's> {
             let mut parts = tree.subtree(condition);
             parts.any(|node| match self.roles.of(At { node, ..at }) {
                 Some(Role::Field(other, _)) => other == key,
-                // All of them at once may be asked for any.
-                Some(role) => role.is_whole() && !tree.is(tree.parent(node), "member_expression"),
+                // All of them at once may be asked for any, unless they are only asked for: `!args`.
+                Some(role) => {
+                    role.is_whole()
+                        && !matches!(
+                            tree.kind(tree.parent(node)),
+                            "member_expression" | "unary_expression"
+                        )
+                }
                 None => false,
             })
         });
@@ -467,6 +473,8 @@ impl<'s> Fits<'_, '_, 's> {
         let asks = |node| self.asks_a_field(module, at, node, left + 1);
         match self.roles.of(At { node, ..at }) {
             Some(Role::Name | Role::Calls) => return false,
+            // `if (!args) throw ..` asks for all of them, and they come without one field as well.
+            Some(Role::Args(_) | Role::Raw | Role::Call | Role::Asked) => return false,
             Some(_) => return true,
             None => {}
         }

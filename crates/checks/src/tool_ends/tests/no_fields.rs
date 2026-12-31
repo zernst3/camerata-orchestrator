@@ -38,6 +38,47 @@ fn a_tool_without_fields_agrees() {
 }
 
 #[test]
+fn code_that_looks_at_the_fields_of_each_tool_is_not_its_own() {
+    let more = r#"
+    case "winds": return winds.of(args.port.trim());
+    case "ships": return ships.all();"#;
+    let source = |ships: &str| {
+        format!(
+            r#"
+import {{ Server }} from "@modelcontextprotocol/sdk/server/index.js";
+import {{ CallToolRequestSchema, ListToolsRequestSchema }} from "@modelcontextprotocol/sdk/types.js";
+import {{ note }} from "notes";
+const server = new Server({{ name: "harbour", version: "1" }});
+const place = {{ type: "object", properties: {{ port: {{ type: "string" }} }}, required: ["port"] }};
+server.setRequestHandler(ListToolsRequestSchema, async () => ({{ tools: [
+  {{ name: "tides", description: "t", inputSchema: place }},
+  {{ name: "winds", description: "w", inputSchema: place }},
+  {{ name: "ships", description: "s", inputSchema: {{ type: "object", properties: {{}} }} }},
+] }}));
+const FIELDS = {{ tides: ["port"], winds: ["port"], ships: [] }};
+server.setRequestHandler(CallToolRequestSchema, async (request) => {{
+  const {{ name, arguments: args }} = request.params;
+  note(args);
+  if (name === "tides" || name === "winds" || name === "ships") {{
+    log.warn(Object.keys(args).filter((key) => !FIELDS[name].includes(key)));
+  }}
+  switch (name) {{
+    case "tides": return tides.of(args.port.trim());
+    {ships}
+    default: {THROWS}
+  }}
+}});
+"#
+        )
+    };
+    let found = compared(&[("src/index.ts", &source(more))]);
+    assert_eq!((found.agree, found.not_compared.len()), (3, 0));
+    let own = more.replace("ships.all()", "ships.find(args)");
+    let found = compared(&[("src/index.ts", &source(&own))]);
+    assert_eq!((found.agree, found.not_compared.len()), (2, 1));
+}
+
+#[test]
 fn its_own_code_may_need_a_field_nobody_told_of() {
     for (fields, code) in [
         ("", "case \"ships\": return ships.at(args.berth.trim());"),
