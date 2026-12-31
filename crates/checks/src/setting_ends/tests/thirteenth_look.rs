@@ -229,3 +229,40 @@ fn a_compose_file_for_tests_is_looked_at_for_this_too() {
     assert_eq!(of("POSGRES_USER"), ["docker-compose.test.yml:5"]);
     assert!(of("POSTGRES_USER").is_empty());
 }
+
+/// The certain pairs of code that asks for `name`, beside an example that has `right` too.
+fn one_word(name: &str, right: &str, more: &[(&str, &str)]) -> usize {
+    let code = format!("import os\na = os.environ['SHOP_URL']\nc = os.getenv('{name}', '1')\n");
+    let example = format!("SHOP_URL=\n{right}=\n");
+    let files = [
+        ("app/a.py", code.as_str()),
+        (".env.example", example.as_str()),
+    ];
+    let found = compared(&[&files, more].concat());
+    found.other_names.iter().filter(|o| !o.is_held()).count()
+}
+
+#[test]
+fn one_word_instead_of_another_when_each_is_the_only_one_left() {
+    let of = |name: &str, right: &str| one_word(name, right, &[]);
+    assert_eq!(of("SHOP_MAIL_ENDPOINT", "SHOP_MAIL_URL"), 1);
+    assert_eq!(of("SHOP_DB_DATABASE", "SHOP_DB_NAME"), 1);
+    assert_eq!(of("SHOP_MAIL_URL", "SHOP_MAIL_URL"), 0);
+    // Two things of one service, two keys, and words that nobody can tell apart.
+    assert_eq!(of("SHOP_MAIL_KEY", "SHOP_MAIL_URL"), 0);
+    assert_eq!(of("SHOP_MAIL_KEY", "SHOP_MAIL_TOKEN"), 0);
+    assert_eq!(of("SHOP_MAIL_FROM", "SHOP_MAIL_URL"), 0);
+    assert_eq!(of("SHOP_IMAGE_MB", "SHOP_IMAGE_BYTES"), 0);
+    // A third name is as near.
+    let two = "SHOP_MAIL_URL=\nSHOP_MAIL_URI";
+    assert_eq!(of("SHOP_MAIL_ENDPOINT", two), 0);
+    // Somebody writes about it, or some code has the other one.
+    for more in [
+        ("docs/a.md", "Set `SHOP_MAIL_ENDPOINT` to 5.\n"),
+        ("tests/test_a.py", "x = 'SHOP_MAIL_ENDPOINT'\n"),
+        ("app/b.py", "x = 'SHOP_MAIL_URL'\n"),
+    ] {
+        let found = one_word("SHOP_MAIL_ENDPOINT", "SHOP_MAIL_URL", &[more]);
+        assert_eq!(found, 0, "{more:?}");
+    }
+}

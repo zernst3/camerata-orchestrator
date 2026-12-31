@@ -66,6 +66,7 @@ mod mentions;
 pub(crate) mod names;
 mod odd_starts;
 mod odd_words;
+mod one_word;
 mod pages;
 mod parts;
 mod programs;
@@ -160,6 +161,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     odd_words::read(repo.files, &mut ends);
     odd_starts::read(repo.files, &mut ends);
     lone_reads::read(repo.files, &mut ends);
+    one_word::read(repo.files, &mut ends);
     short_words::read(repo.files, &mut ends);
     may_read::read(repo, &packages, &mut ends);
     documented::read(repo.files, &mut ends);

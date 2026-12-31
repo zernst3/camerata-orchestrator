@@ -620,11 +620,17 @@ impl<'e> Look<'e> {
         if is_beside || !self.files_whole || ends.any_name {
             return None;
         }
-        let right = lone_reads::meant(ends, name)?;
-        let mut examples = self.examples_in_files();
-        let set = examples.find(|s| s.unit == unit && s.name == *right)?;
-        let near = near(name.as_str(), right.as_str());
-        Some((near.unwrap_or(Near::Spelling), set))
+        let in_example = |right: &SettingName| {
+            let mut examples = self.examples_in_files();
+            examples.find(|s| s.unit == unit && s.name == *right)
+        };
+        if let Some(right) = lone_reads::meant(ends, name) {
+            let near = near(name.as_str(), right.as_str());
+            return Some((near.unwrap_or(Near::Spelling), in_example(right)?));
+        }
+        let mut pairs = ends.but_one_word.iter();
+        let (_, right) = pairs.find(|(n, _)| n == name)?;
+        Some((Near::LeftOver, in_example(right)?))
     }
 
     /// Whether one file of the app has the name, and other files have nearly the same one.

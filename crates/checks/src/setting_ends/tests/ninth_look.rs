@@ -209,10 +209,12 @@ fn one_word_instead_of_another() {
     };
     let needed = "os.environ['SHOP_DB_DATABASE']";
     assert!(is_certain(&of(needed, example)));
-    // It goes on without the setting, or two of either side are left over.
-    let without = of("os.getenv('SHOP_DB_DATABASE')", example);
-    let doubt = "not compared: SHOP_DB_DATABASE: another place names a similar setting";
+    // It goes on without the setting. Both words name a database, `SCHEMA` and `NAME` don't.
+    assert!(is_certain(&of("os.getenv('SHOP_DB_DATABASE')", example)));
+    let without = of("os.getenv('SHOP_DB_SCHEMA')", example);
+    let doubt = "not compared: SHOP_DB_SCHEMA: another place names a similar setting";
     assert!(without[0].starts_with(doubt), "{without:#?}");
+    // Two of either side are left over.
     let two = format!("{needed}, os.environ['SHOP_DB_PORT']");
     assert!(!is_certain(&of(&two, example)));
     let more = format!("{example}SHOP_DB_SCHEMA=a\n");

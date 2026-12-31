@@ -45,6 +45,11 @@ fn is_asked(text: &str, name: &str) -> bool {
     })
 }
 
+/// Whether a file holds code, and none for a test or an example.
+pub(super) fn is_code_of_the_app(path: &str) -> bool {
+    CODE.iter().any(|end| path.ends_with(end)) && !is_for_a_try(path)
+}
+
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     let mut places: BTreeMap<&SettingName, BTreeSet<&str>> = BTreeMap::new();
     for read in &ends.reads {
@@ -87,7 +92,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         for name in wanted.intersection(&here) {
             *files_with.entry(*name).or_default() += 1;
         }
-        let is_code = CODE.iter().any(|end| path.ends_with(end)) && !is_for_a_try(path);
+        let is_code = is_code_of_the_app(path);
         lone.retain(|name, lone| {
             let is_asking = lone.files.contains(path.as_str());
             match (here.contains(name), is_asking) {

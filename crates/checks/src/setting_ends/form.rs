@@ -163,6 +163,9 @@ pub struct Ends {
     /// Names that only one file has, which reads them, each with a setting of other files that is nearly
     /// the same.
     pub lone: BTreeSet<(SettingName, SettingName)>,
+    /// Names that only the code has which asks for them, each with the one name of an example that nothing
+    /// uses and that differs in one word.
+    pub but_one_word: BTreeSet<(SettingName, SettingName)>,
     /// What each program gets that a file starts or builds, whoever reads it.
     pub started: Vec<Vec<(SettingName, Place)>>,
     /// Those of them that stand nowhere else, and are nearly another name that the repository or an
