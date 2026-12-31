@@ -571,7 +571,16 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                     _ => Decides::nothing(),
                 }
             }
-            "call_expression" => self.asks(module, at),
+            "call_expression" => {
+                let of_app = self
+                    .roles
+                    .callee(at)
+                    .and_then(|f| only_answer(self.program, f));
+                match of_app {
+                    Some(answer) => self.decides_in(answer, left),
+                    None => self.asks(module, at),
+                }
+            }
             "identifier" => {
                 let name = module.key_of(tree.text(node), node);
                 match name.and_then(|name| module.binding_at(name)) {
@@ -685,6 +694,23 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             _ => None,
         }
     }
+}
+
+/// What a function gives back whenever it comes to its end: `(name) => NAMES.has(name)`.
+fn only_answer(program: &Program<'_>, function: At) -> Option<At> {
+    let tree = &program.module(function.file)?.tree;
+    let here = |node| At { node, ..function };
+    let body = tree.child(function.node, "body")?;
+    if !tree.is(body, "statement_block") {
+        return Some(here(body));
+    }
+    let last = tree.children(body).last()?;
+    let mut returns = tree.subtree_without(body, is_function);
+    let is_only = returns.all(|n| n == last || !tree.is(n, "return_statement"));
+    let answer = tree.children(last).next();
+    answer
+        .filter(|_| is_only && tree.is(last, "return_statement"))
+        .map(here)
 }
 
 /// Whether a function is written as the argument of a call: it runs where it stands.

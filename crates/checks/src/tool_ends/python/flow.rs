@@ -623,6 +623,13 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                 _ => Decides::nothing(),
             },
             "comparison_operator" => self.compared(tree, at),
+            "call" => {
+                let answer = self
+                    .roles
+                    .callee(at)
+                    .and_then(|f| only_answer(self.program, f));
+                answer.map_or_else(Decides::nothing, |answer| self.decides_in(answer, left))
+            }
             "identifier" => {
                 let name = self.program.name_at(at);
                 match name.map(|name| self.program.bound(at.file, name)) {
@@ -798,6 +805,23 @@ pub(super) fn operator(tree: &Syntax<'_>, comparison: NodeId) -> String {
         return operator.map_or(String::new(), |o| tree.text(o).to_string());
     }
     words.join(" ")
+}
+
+/// What a function gives back whenever it comes to its end: `return name in NAMES`.
+fn only_answer(program: &PythonProgram<'_>, function: At) -> Option<At> {
+    let tree = program.tree(function.file)?;
+    let here = |node| At { node, ..function };
+    let body = tree.child(function.node, "body")?;
+    if tree.is(function.node, "lambda") {
+        return Some(here(body));
+    }
+    let last = tree.children(body).last()?;
+    let mut returns = tree.subtree_without(body, is_function);
+    let is_only = returns.all(|n| n == last || !tree.is(n, "return_statement"));
+    let answer = tree.children(last).next();
+    answer
+        .filter(|_| is_only && tree.is(last, "return_statement"))
+        .map(here)
 }
 
 /// Whether a function is written as the argument of a call: it runs where it stands.

@@ -7,6 +7,7 @@ mod apps;
 mod as_written;
 mod aside;
 mod ask;
+mod asked_by_a_function;
 mod asked_for_all;
 mod beside;
 mod beside_its_code;

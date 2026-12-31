@@ -50,7 +50,8 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
             reader.renames((node, &around))
         };
         let of_name = of_name || step.is_some() && reader.moves_a_tool((node, &around));
-        if let Some((from, rule)) = step.filter(|(from, _)| of_name || !is_of_other_things(from)) {
+        let is_of_fields = |from| !is_of_other_things(from) && !reader.holds_flags(from);
+        if let Some((from, rule)) = step.filter(|(from, _)| of_name || is_of_fields(from)) {
             let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
             let function = reader.function_of(&around);
             found.push(Step {
@@ -103,6 +104,36 @@ struct Entry<'s> {
 impl<'s> Reader<'s> {
     fn text(&self, node: Node<'_>) -> &'s str {
         self.source.get(node.byte_range()).unwrap_or_default()
+    }
+
+    /// Whether all that is put into what a loop goes through is a yes or a no:
+    /// `toggles.set(name, true)`, `seen[name] = False`. Those are no fields.
+    fn holds_flags(&self, from: &str) -> bool {
+        let ways = [".entries()", ".items()"];
+        let Some(name) = ways.iter().find_map(|way| from.strip_suffix(way)) else {
+            return false;
+        };
+        let is_plain = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        if name.is_empty() || !name.chars().all(is_plain) {
+            return false;
+        }
+        let is_flag = |text: &str| matches!(text, "true" | "false" | "True" | "False");
+        let lines = self.source.lines().map(str::trim);
+        let mut puts = lines.filter_map(|line| {
+            let rest = line.strip_prefix(name)?;
+            match (rest.strip_prefix(".set("), rest.strip_prefix('[')) {
+                (Some(given), _) => {
+                    let given = given.trim_end_matches(';').strip_suffix(')')?;
+                    Some(given.rsplit(',').next().unwrap_or_default().trim())
+                }
+                (_, Some(set)) => Some(set.split_once("] = ")?.1.trim_end_matches(';')),
+                _ => None,
+            }
+        });
+        // What is set over several lines, or in another way, is not a flag for certain.
+        let sets = [".set(", "["].map(|way| self.source.matches(&format!("{name}{way}")).count());
+        let known = puts.clone().count();
+        known > 0 && known == sets.iter().sum::<usize>() && puts.all(is_flag)
     }
 
     /// Whether a value is put under a key that is not the one it had, and what it is taken from.

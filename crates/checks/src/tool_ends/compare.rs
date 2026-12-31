@@ -586,6 +586,10 @@ impl<'a> Comparison<'a> {
             .iter()
             .filter(|l| l.names.has(&tool.name) && may_serve(&l.unsure.place.file))
             .filter(|l| !is_spared(l))
+            .filter(|l| {
+                let file = &l.unsure.place.file;
+                !self.services.is_a_script_apart_from(file, &tool.place.file)
+            })
             .map(|l| &l.unsure)
             .min_by_key(|u| (u.place.file != tool.place.file, &u.place));
         let unread = self
