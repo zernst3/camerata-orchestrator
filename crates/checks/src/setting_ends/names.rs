@@ -63,6 +63,38 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     (has_more && holds_all).then_some(Near::Similar)
 }
 
+/// Letters of a word that is long enough to see a slip of the hand in it.
+const LONG_WORD: usize = 6;
+
+/// Whether `wrong` is the long word `right` with a letter inside left out, typed twice, or changed with
+/// its neighbour: `GILAB`. Another letter in its place, `MODAL` for `MODEL`, may be another word, and
+/// so may one that is missing at the end, `SERVE` for `SERVER`.
+fn is_slip_of_the_hand(wrong: &str, right: &str) -> bool {
+    let (w, r) = (wrong.as_bytes(), right.as_bytes());
+    if r.len() < LONG_WORD || w.first() != r.first() || w.last() != r.last() {
+        return false;
+    }
+    let same = w.iter().zip(r).take_while(|(a, b)| a == b).count();
+    let (rest_w, rest_r) = (&w[same..], &r[same..]);
+    match (w.len(), r.len()) {
+        (a, b) if a + 1 == b => rest_w == &rest_r[1..],
+        (a, b) if a == b + 1 => &rest_w[1..] == rest_r && w[same] == w[same - 1],
+        (a, b) if a == b && rest_w.len() >= 2 => {
+            rest_w[0] == rest_r[1] && rest_w[1] == rest_r[0] && rest_w[2..] == rest_r[2..]
+        }
+        _ => false,
+    }
+}
+
+/// Whether the first word of `wrong` is the one of `right` with a slip of the hand in it, and all others
+/// are the same.
+pub(super) fn has_slip_in_front(wrong: &str, right: &str) -> bool {
+    let (Some((a, rest)), Some((b, other))) = (wrong.split_once('_'), right.split_once('_')) else {
+        return false;
+    };
+    rest == other && is_slip_of_the_hand(a, b)
+}
+
 /// Whether one has words more on both sides: `ACCESS_TOKEN` and `JWT_ACCESS_TOKEN_LIFETIME`, which says
 /// how long a token is good.
 pub(super) fn is_in_the_middle(a: &str, b: &str) -> bool {

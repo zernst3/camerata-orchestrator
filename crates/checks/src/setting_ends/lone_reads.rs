@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::form::{Ends, Near, SettingName};
+use super::form::{Ends, Kind, Near, SettingName};
 use super::mentions::is_for_a_try;
 use super::names::{is_other_order, near};
 use super::odd_starts::names_in;
@@ -56,7 +56,15 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         let files = places.entry(&read.name).or_default();
         files.insert(&read.place.file);
     }
-    let set: BTreeSet<&SettingName> = ends.sets.iter().map(|s| &s.name).collect();
+    // Code that sets the name it asks for has the same mistake in both places.
+    let in_files = ends.sets.iter().filter(|s| s.kind != Kind::Code);
+    let set: BTreeSet<&SettingName> = in_files.map(|s| &s.name).collect();
+    let by_code = ends.sets.iter().filter(|s| s.kind == Kind::Code);
+    let mut set_in: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for set in by_code {
+        let files = set_in.entry(set.name.as_str()).or_default();
+        files.insert(set.place.file.as_str());
+    }
     let all: BTreeSet<&SettingName> = places.keys().chain(&set).copied().collect();
     let mut lone: BTreeMap<&str, Lone<'_>> = BTreeMap::new();
     for (name, files) in &places {
@@ -68,6 +76,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             let (name, other) = (name.as_str(), other.as_str());
             match files.len() {
                 1 => is_nearly(name, other),
+                _ if set_in.contains_key(name) => is_nearly(name, other),
                 _ => *name != *other && has_same_words(name, other),
             }
         });
@@ -100,13 +109,16 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
                 // The field of a class has another form of the name, which no text shows.
                 (false, true) => return false,
                 (true, false) if !is_code => return false,
+                (true, false)
+                    if set_in
+                        .get(name)
+                        .is_some_and(|all| all.contains(path.as_str())) => {}
                 (true, false) => lone.others.retain(|other| has_same_words(name, other)),
                 (true, true) => {}
             }
             // A sentence with the right name, "set SHOP_PORT", is on the side of that one.
-            lone.others.retain(|other| {
-                !here.contains(other) || (is_one(name, other) && !is_asked(text, other))
-            });
+            lone.others
+                .retain(|other| !here.contains(other) || !is_asked(text, other));
             !lone.others.is_empty()
         });
     }

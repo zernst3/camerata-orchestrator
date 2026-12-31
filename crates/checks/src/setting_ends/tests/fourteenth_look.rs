@@ -109,3 +109,53 @@ fn a_line_that_ends_in_letters_of_another_alphabet() {
     let files = [("app/a.py", CODE), ("run.sh", script)];
     assert!(certain(&files).is_empty());
 }
+
+#[test]
+fn a_wrong_name_that_the_code_sets_and_asks_for() {
+    let of = |name: &str| {
+        let code = format!(
+            "import os\na = os.environ['SHOP_URL']\nif key:\n    os.environ['{name}'] = key\nb = os.getenv('{name}')\n"
+        );
+        let example = (".env.example", "SHOP_URL=\nSHOP_MAIL_KEY=\n");
+        let page = ("README.md", "Set `SHOP_MAIL_KEY` first.\n");
+        certain(&[("app/a.py", &code), example, page])
+    };
+    assert_eq!(of("SHOP_KEY_MAIL"), ["SHOP_KEY_MAIL for SHOP_MAIL_KEY"]);
+    assert!(of("SHOP_MAIL_KEY").is_empty());
+    assert!(of("SHOP_MAIL_CACHE").is_empty());
+}
+
+#[test]
+fn a_piece_of_a_page_that_stands_in_a_file() {
+    let of = |path: &str| {
+        let code = "import os\nassert os.getenv('SHOP_KEY'), 'no'\n";
+        let app = ("app/a.py", "import os\na = os.environ['SHOP_URL']\n");
+        certain(&[app, (path, code), (".env.example", "SHOP_URL=\n")])
+    };
+    assert_eq!(of("app/b.py"), ["SHOP_KEY"]);
+    assert!(of("snippets/readme/snippet-03.py").is_empty());
+}
+
+#[test]
+fn a_slip_in_the_first_word_that_a_package_has_too() {
+    let of = |name: &str, right: &str, package: &str| {
+        let code = format!(
+            "import os\nimport {package}\na = os.environ['SHOP_URL']\nb = os.getenv('{name}')\n"
+        );
+        let example = format!("SHOP_URL=\n{right}=\n");
+        let needs = format!("{package}\n");
+        certain(&[
+            ("app/a.py", &code),
+            (".env.example", &example),
+            ("requirements.txt", &needs),
+        ])
+    };
+    for name in ["GILAB_URL", "GITTLAB_URL", "GTILAB_URL"] {
+        assert_eq!(of(name, "GITLAB_URL", "gitlab").len(), 1, "{name}");
+    }
+    assert!(of("GITLAB_URL", "GITLAB_URL", "gitlab").is_empty());
+    // Two words that somebody means, and a short one.
+    assert!(of("MODAL_ID", "MODEL_ID", "model").is_empty());
+    assert!(of("GEOSERVE_URL", "GEOSERVER_URL", "geoserver").is_empty());
+    assert!(of("NEN_URL", "NEON_URL", "neon").is_empty());
+}

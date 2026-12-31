@@ -14,7 +14,7 @@ use super::images::lies_in;
 use super::left_over::other_half;
 use super::lone_reads;
 use super::mentions::is_for_a_try;
-use super::names::{is_in_the_middle, is_other_order, is_plural, near};
+use super::names::{has_slip_in_front, is_in_the_middle, is_other_order, is_plural, near};
 use super::started::{is_of_a_tool, top};
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
@@ -99,7 +99,11 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                     })
                     .filter(|_| !(near == Near::Similar && look.is_documented(name, set)))
                     // A package may read the right name, and nobody means the wrong one.
-                    .filter(|_| !(is_slip_behind(near, name, &set.name) && look.is_odd(name)))
+                    .filter(|_| {
+                        let is_slip = is_slip_behind(near, name, &set.name)
+                            || has_slip_in_front(name.as_str(), set.name.as_str());
+                        !(is_slip && look.is_odd(name))
+                    })
                     .filter(|_| lone_reads::meant(ends, name) != Some(&set.name))
                     .map(|may| may.by)
                     .or_else(|| look.reads_both(name, set, reads).then_some(MayRead::Code)),
@@ -211,7 +215,7 @@ const BESIDE_THE_APP: [&str; 19] = [
 const MOST_WRONG: usize = 6;
 
 /// The first or the last word in the name of a script that somebody runs by hand: `e2e_orders.py`.
-const BY_HAND: [&str; 9] = [
+const BY_HAND: [&str; 10] = [
     "bench",
     "benchmark",
     "demo",
@@ -219,6 +223,7 @@ const BY_HAND: [&str; 9] = [
     "example",
     "sample",
     "smoke",
+    "snippet",
     "test",
     "tutorial",
 ];
