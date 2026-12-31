@@ -14,7 +14,7 @@ const MAX_COPIES: usize = 8;
 const NO_KEY: &str = "\u{0}";
 
 /// The keys under which an object that describes a tool holds the code that runs it.
-const CODE_KEYS: &[&str] = &[
+pub(super) const CODE_KEYS: &[&str] = &[
     "handler",
     "execute",
     "run",

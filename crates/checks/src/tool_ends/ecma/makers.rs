@@ -256,7 +256,7 @@ fn on_a_server(program: &Program<'_>, call: At, callee: NodeId, name: &str) -> O
         .then_some(takes)
 }
 
-/// The code of `server.registerTool(tool.name, { .. }, code)`, whose name is made while the app
+/// The code of `server.registerTool(tool.name, { .. }, code)` or `server.tool(..)`, whose name is made while the app
 /// runs: a loop over a list of tools. The library hands it the arguments first all the same.
 pub(super) fn code_without_a_name(program: &Program<'_>, call: At) -> Option<At> {
     let module = program.module(call.file)?;
@@ -264,11 +264,21 @@ pub(super) fn code_without_a_name(program: &Program<'_>, call: At) -> Option<At>
     let callee = module.bare(tree.child(call.node, "function")?);
     let name = tree.child(callee, "property")?;
     let arguments = module.arguments(call.node);
-    let [first, _, code] = arguments.as_slice() else {
+    let [first, .., code] = arguments.as_slice() else {
         return None;
     };
     let here = |node| At { node, ..call };
-    let is_it = tree.text(name) == "registerTool" && !is_text(program, here(*first));
+    let is_known = match tree.text(name) {
+        "registerTool" => arguments.len() == 3,
+        // A name that is handed in alone is the one a wrapper is called with.
+        "tool" => {
+            let is_handed_in = matches!(program.value(here(*first)), Value::Param(_, param)
+                if param.path.is_empty());
+            !is_handed_in && module.specifiers().iter().any(|s| s.starts_with(MCP))
+        }
+        _ => false,
+    };
+    let is_it = is_known && !is_text(program, here(*first));
     is_it.then(|| code_behind(program, here(*code)))?
 }
 

@@ -73,6 +73,12 @@ pub(super) fn read<'s>(
     damaged: &HashSet<FileId>,
     ends: &mut ToolEnds,
 ) {
+    for (file, module) in program.files() {
+        let calls = module.calls.iter().map(|node| At { file, node: *node });
+        for code in calls.filter_map(|call| makers::code_without_a_name(program, call)) {
+            roles.hand(code, 0, Role::Args(Added::default()));
+        }
+    }
     let around = another_key::around(program, roles, &maybe);
     let chosen = another_key::chosen(program, roles, maybe, &ends.described);
     let unsure_of: HashMap<usize, bool> = chosen.iter().map(|(one, is)| (one.tool, *is)).collect();
@@ -84,12 +90,6 @@ pub(super) fn read<'s>(
     let names: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
     let by_names = by_names::hand(program, roles, &names);
     let flow = Flow::new(program, roles);
-    for (file, module) in program.files() {
-        let calls = module.calls.iter().map(|node| At { file, node: *node });
-        for code in calls.filter_map(|call| makers::code_without_a_name(program, call)) {
-            roles.hand(code, 0, Role::Args(Added::default()));
-        }
-    }
     let mut own_calls: HashMap<&str, Vec<At>> = HashMap::new();
     // Tools whose code gets the arguments first, with nothing in the code that hands them over.
     let mut handed: HashSet<usize> = HashSet::new();
@@ -266,6 +266,7 @@ pub(super) fn read<'s>(
     let (dispatches, no_use) = build(&runner, picked.picks);
     ends.dispatches.extend(dispatches);
     ends.no_use.extend(no_use);
+    let elsewhere = run_elsewhere(program, own, &found);
     let set = SetOnCall::of(&flow);
     for one in own {
         let calls = own_calls.get(one.key).map_or(&[][..], Vec::as_slice);
@@ -308,6 +309,13 @@ pub(super) fn read<'s>(
         if let Some(second) = seconds.get(&one.tool) {
             second::read(&runner, (one, second), ends, &mut run);
         }
+        // Its description stands beside the code, and other code may be the one that asks for the
+        // name: a table where another function was put.
+        let tool = &ends.described[one.tool];
+        let is_beside = unsure_of.contains_key(&one.tool) && tool.by == RunBy::Code;
+        if is_beside && (is_run(ends, &tool.name) || elsewhere.iter().any(|n| n.has(&tool.name))) {
+            continue;
+        }
         ends.described[one.tool].by = match unsure_of.get(&one.tool) {
             None => RunBy::Itself(Some(Box::new(run))),
             Some(is_called) => RunBy::NotShown(Some(Box::new(Held {
@@ -316,6 +324,35 @@ pub(super) fn read<'s>(
             }))),
         };
     }
+}
+
+/// Whether some code that we read asks for the tool by its name.
+fn is_run(ends: &ToolEnds, name: &str) -> bool {
+    let mut runs = ends.dispatches.iter().flat_map(|one| &one.runs);
+    runs.any(|run| run.name == name)
+}
+
+/// The names that code outside of the tools in `own` may run something for. What is done there
+/// with the arguments of these tools alone comes from their own code.
+fn run_elsewhere(program: &Program<'_>, own: &[Own<'_>], found: &[Use]) -> Vec<Rc<Names>> {
+    let codes: Vec<At> = own
+        .iter()
+        .filter_map(|one| code_beside(program, one.at))
+        .collect();
+    let is_inside = |at: At| {
+        program.module(at.file).is_some_and(|module| {
+            let (from, to) = module.tree.span(at.node);
+            let mut codes = codes.iter().filter(|code| code.file == at.file);
+            codes.any(|code| {
+                let (start, end) = module.tree.span(code.node);
+                start <= from && to <= end
+            })
+        })
+    };
+    let others = found
+        .iter()
+        .filter(|one| !one.hides_fields && !is_inside(one.at));
+    others.map(|one| Rc::clone(&one.names)).collect()
 }
 
 /// The code a tool holds itself. `handler: rendered("chart")` gives back a function.

@@ -6,6 +6,7 @@ use super::another_key;
 use super::class_tool::{describes_itself, of_class};
 use super::halves::Halves;
 use super::makers::{self, Code, Made, Schema};
+use super::nested::Nested;
 use super::objects::{code_of, constant, members, object, Members};
 use super::own::{self, OwnTool};
 use super::parts;
@@ -74,6 +75,7 @@ struct Reader<'p, 's> {
     pages: Vec<(usize, At)>,
     not_shown: HashSet<At>,
     halves: Halves,
+    nested: Nested,
 }
 
 /// A place that gives a model its tools, and the name of the only one it gives there.
@@ -106,6 +108,7 @@ pub(super) fn read<'s>(
         pages: Vec::new(),
         not_shown: HashSet::new(),
         halves: Halves::new(program),
+        nested: Nested::new(program),
     };
     for (file, module) in program.files() {
         for node in module.tree.subtree(module.tree.root()) {
@@ -175,6 +178,12 @@ pub(super) fn read<'s>(
 
 fn is_tools(module: &Module<'_>, key: NodeId) -> bool {
     plain_key(module.tree.text(key)) == "tools"
+}
+
+/// Whether a model can call a tool by `name`. An example in a page about an API has a title.
+fn is_a_name(name: &str) -> bool {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || "_-.:/".contains(c);
+    !name.is_empty() && name.chars().all(is_part)
 }
 
 impl<'s> Reader<'_, 's> {
@@ -256,6 +265,16 @@ impl<'s> Reader<'_, 's> {
     fn element(&mut self, code: At) -> Element {
         if let Some(tool) = self.known.get(&code) {
             return Element::Tool(*tool);
+        }
+        if let Some(inner) = self.nested.inside(code) {
+            let element = self.element(inner);
+            if let Element::Tool(tool) = element {
+                self.known.insert(code, tool);
+                let parts = members(self.program, code);
+                let functions = another_key::functions(self.program, (tool, code), &parts, None);
+                self.maybe.extend(functions);
+            }
+            return element;
         }
         match self.program.kind(code) {
             "object" => match self.object(code) {
@@ -347,7 +366,12 @@ impl<'s> Reader<'_, 's> {
                 // The protocol's own form of a description has the last one.
                 let schemas = ["input_schema", "parameters", "inputSchema"];
                 let is_of_server = self.of_servers.contains(&code.file);
-                let schemas = &schemas[..if is_of_server { 3 } else { 2 }];
+                // Elsewhere it is one with its text and a name that a model can call. What copies
+                // the tools of a server from one form into another has no name of its own.
+                let name = outer.get("name").and_then(|at| constant(self.program, at));
+                let is_told =
+                    outer.get("description").is_some() && name.is_some_and(|name| is_a_name(&name));
+                let schemas = &schemas[..if is_of_server || is_told { 3 } else { 2 }];
                 self.tool(code, &outer, None, schemas, false)
             }
             Some(Some("namespace")) => {

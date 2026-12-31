@@ -4,6 +4,7 @@
 use super::objects::{code_of, constant, members, object, Members};
 use super::roles::parameter_name;
 use super::schema::{converted, fields_shown, is_zod};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::tool_ends::form::DescribedFields;
 
@@ -264,7 +265,52 @@ pub(super) fn gets_arguments(
             .all(|key| is_known(key) && !fields.needed.contains_key(*key));
         is_it.then_some((index, Some(*only)))
     });
-    around.or(is_left_out.then_some((0, None)))
+    let around = around.or(is_left_out.then_some((0, None)));
+    if around.is_some() {
+        return around;
+    }
+    let is_plain = |name: &NodeId| tree.is(*name, "identifier");
+    let named = |name: &NodeId| tree.text(*name).trim_start_matches('_');
+    // `(context) => ..` of a tool without a field: no parameter gets what there is not.
+    let is_about = |name: &NodeId| is_plain(name) && ABOUT_THE_CALL.contains(&named(name));
+    if fields.whole && fields.needed.is_empty() && names.iter().all(is_about) {
+        return Some((names.len(), None));
+    }
+    // `(a, signal) => tides(a.port)`: the only one that something is read from, and a described
+    // field is.
+    let reads = |name: &NodeId, fits: &dyn Fn(&str) -> bool| {
+        takes_out(tree, function.node, tree.text(*name), fits)
+    };
+    let mut read = names.iter().enumerate().filter(|(_, name)| {
+        !BESIDE.contains(&named(name)) && (!is_plain(name) || reads(name, &|_| true))
+    });
+    let (index, name) = read.next()?;
+    let is_it = is_plain(name) && reads(name, &|key| fields.needed.contains_key(key));
+    (is_it && read.next().is_none()).then_some((index, None))
+}
+
+/// Whether `function` reads a key that `fits` from `name`: `name.key`, `const { key } = name`.
+fn takes_out(tree: &Syntax<'_>, function: NodeId, name: &str, fits: &dyn Fn(&str) -> bool) -> bool {
+    tree.subtree(function).any(|node| match tree.kind(node) {
+        "member_expression" => {
+            let from = tree.child(node, "object").map(|from| tree.text(from));
+            let key = tree.child(node, "property").map(|key| tree.text(key));
+            from == Some(name) && key.is_some_and(&fits)
+        }
+        "variable_declarator" => {
+            let from = tree.child(node, "value").map(|from| tree.text(from));
+            let pattern = tree.child(node, "name");
+            let pattern = pattern.filter(|p| from == Some(name) && tree.is(*p, "object_pattern"));
+            let mut parts = pattern
+                .into_iter()
+                .flat_map(|pattern| tree.children(pattern));
+            parts.any(|part| {
+                let key = tree.child(part, "key").or_else(|| tree.child(part, "left"));
+                fits(plain_key(tree.text(key.unwrap_or(part))))
+            })
+        }
+        _ => false,
+    })
 }
 
 /// Whether a function takes `key` out of its first parameter: `({ context }) => ..`, or

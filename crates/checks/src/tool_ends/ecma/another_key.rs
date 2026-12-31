@@ -7,7 +7,7 @@ use super::reads::calls_of_own;
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::tool_ends::added::Added;
-use crate::tool_ends::form::{Described, DescribedFields};
+use crate::tool_ends::form::{Described, DescribedFields, RunBy};
 use crate::tool_ends::watching::{asks_leave, does, Does};
 
 /// First words of what only looks at the arguments, or says something about the tool.
@@ -56,10 +56,15 @@ pub(super) fn around(
     maybe: &[Own<'_>],
 ) -> Vec<FileId> {
     let is_one = |tool: &usize| maybe.iter().any(|one| one.tool == *tool);
+    // One that is written beside its description is that tool itself.
+    let is_itself = |at: &At| maybe.iter().any(|one| one.object == Some(*at));
     let made: Vec<At> = {
         let made = roles.made_of_tools();
         let of_these = made.iter().filter(|(_, tools)| tools.iter().all(is_one));
-        of_these.map(|(at, _)| *at).collect()
+        of_these
+            .map(|(at, _)| *at)
+            .filter(|at| !is_itself(at))
+            .collect()
     };
     let codes = made.into_iter().filter_map(|at| {
         let (_, code) = code_of(program, &members(program, at))?;
@@ -82,8 +87,12 @@ pub(super) fn chosen<'s>(
     described: &[Described],
 ) -> Vec<(Own<'s>, bool)> {
     let is_called = |one: &Own<'_>| {
+        let is_beside = described[one.tool].by == RunBy::Code;
         let mut calls = calls_of_own(program, roles, one.key).into_iter();
-        calls.any(|(call, ..)| roles.tools_of(call).contains(&one.tool))
+        calls.any(|(call, _, role)| {
+            let is_changed = is_beside && role == Role::Sifted;
+            !is_changed && roles.tools_of(call).contains(&one.tool)
+        })
     };
     let is_aside = |key: &str| {
         does(key) != Does::NotSaid || asks_leave(key) || ASIDE.iter().any(|w| key.starts_with(w))
@@ -103,6 +112,8 @@ pub(super) fn chosen<'s>(
         .iter()
         .zip(&called)
         .map(|(one, called)| match calls(one.tool) {
+            // The description of a tool that is written beside its code says nothing about it.
+            0 if described[one.tool].by == RunBy::Code => false,
             0 => {
                 let fields = &described[one.tool].fields;
                 let takes = function(program, one.at)
