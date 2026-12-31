@@ -50,9 +50,7 @@ pub(super) fn hand(program: &PythonProgram<'_>, roles: &Roles<'_, '_>, described
     asked.retain(|(function, _), texts| {
         are_tools(texts, described) && gets_arguments(program, roles, *function)
     });
-    for (function, index) in asked.into_keys() {
-        roles.hand_name(function, index);
-    }
+    roles.give(asked.into_keys().map(|parameter| (parameter, Role::Name)));
 }
 
 /// Whether a parameter of the function holds the arguments of a tool call.

@@ -22,7 +22,7 @@ pub(super) fn read(flow: &Flow<'_, '_, '_>, files: &mut BTreeSet<FileId>) -> Act
     let program = flow.program;
     let mut found = Acts::new();
     for _ in 0..MAX_ROUNDS {
-        let mut is_new = false;
+        let mut runs = Vec::new();
         for file in files.clone() {
             let Some(tree) = program.tree(file) else {
                 continue;
@@ -42,16 +42,16 @@ pub(super) fn read(flow: &Flow<'_, '_, '_>, files: &mut BTreeSet<FileId>) -> Act
                 }
                 for function in &functions {
                     flow.hand(*function, &names);
-                    flow.roles.hand(call, *function);
+                    runs.push((call, *function));
                     files.insert(function.file);
                 }
                 found.insert(call, functions);
-                is_new = true;
             }
         }
-        if !is_new {
+        if runs.is_empty() {
             break;
         }
+        flow.roles.hand(&runs);
     }
     found
 }

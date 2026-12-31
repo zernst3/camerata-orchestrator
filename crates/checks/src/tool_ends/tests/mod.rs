@@ -84,6 +84,7 @@ mod run_python;
 mod schema_helper;
 mod set_on_call;
 mod survived;
+mod taken_as_text;
 mod taken_in;
 mod taken_out;
 mod taken_out_python;

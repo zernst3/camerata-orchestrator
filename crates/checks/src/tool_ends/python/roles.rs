@@ -29,7 +29,7 @@ use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
 use crate::tool_ends::added::{Added, By, Writes, ANY, OTHERS};
 use crate::tool_ends::memo::Memo;
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
-use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
+use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, is_text_type, Part};
 
 /// Functions followed for the keys they add to a dict they are given.
 const MAX_ADDING: usize = 3;
@@ -153,38 +153,29 @@ impl<'p, 's> Roles<'p, 's> {
         self.handed.borrow().keys().any(|(to, _)| *to == function)
     }
 
-    /// Say that parameter `index` of `function` holds the name of a tool.
-    pub(super) fn hand_name(&self, function: At, index: usize) {
-        let key = (function, index);
-        if self.handed.borrow().get(&key) != Some(&Role::Name) {
-            self.handed.borrow_mut().insert(key, Role::Name);
-            self.forget();
-        }
+    /// Say which `function` each `call` runs, where the code does not show it in the usual way.
+    /// True when that is new. All are said at once: each new one takes away what was worked out.
+    pub(super) fn hand(&self, runs: &[(At, At)]) -> bool {
+        let given = runs.iter().flat_map(|(call, function)| {
+            let given = self.given(*call, *function).into_iter();
+            given.map(|(index, role)| ((*function, index), role))
+        });
+        let given: HashMap<(At, usize), Role> = given.collect();
+        self.give(given)
     }
 
-    /// Say that `call` runs `function`, which the code does not show in the usual way. True when
-    /// that is new.
-    pub(super) fn hand(&self, call: At, function: At) -> bool {
+    /// Say what parameters of functions get, each with its place. True when that is new.
+    pub(super) fn give(&self, given: impl IntoIterator<Item = ((At, usize), Role)>) -> bool {
         let mut is_new = false;
-        for (index, role) in self.given(call, function) {
-            let key = (function, index);
-            if self.handed.borrow().get(&key) != Some(&role) {
-                self.handed.borrow_mut().insert(key, role);
-                is_new = true;
-            }
+        for (parameter, role) in given {
+            let before = self.handed.borrow_mut().insert(parameter, role.clone());
+            is_new |= before != Some(role);
         }
         if is_new {
             // What was worked out without it may be wrong now.
             self.forget();
         }
         is_new
-    }
-
-    /// Say that a library gives `function` the arguments as its parameter `index`.
-    pub(super) fn give(&self, function: At, index: usize, role: Role) {
-        let mut handed = self.handed.borrow_mut();
-        handed.insert((function, index), role);
-        self.forget();
     }
 
     /// What was worked out without something may be wrong with it.

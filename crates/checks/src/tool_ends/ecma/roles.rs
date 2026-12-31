@@ -34,7 +34,7 @@ use crate::client_server::text::{given, Given, ParamRef};
 use crate::tool_ends::added::{Added, By, Writes, ANY, OTHERS};
 use crate::tool_ends::memo::Memo;
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
-use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
+use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, is_text_type, Part};
 
 /// Stands for fields of several names.
 const NO_NAME: &str = "";

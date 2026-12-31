@@ -77,6 +77,7 @@ pub(super) fn read<'s>(
     let mut own_calls: HashMap<&str, own::Held> = HashMap::new();
     // Tools whose code gets the arguments, with nothing in the code that hands them over.
     let mut handed: HashSet<usize> = HashSet::new();
+    let (mut runs, mut gets) = (Vec::new(), Vec::new());
     for one in own {
         let Some(code) = code_beside(program, one.at) else {
             continue;
@@ -90,25 +91,30 @@ pub(super) fn read<'s>(
                 flow.hand(code, &name);
                 let fields = &ends.described[one.tool].fields;
                 match (held.call, own::gets_arguments(program, code, fields, held)) {
-                    (Some(call), _) => {
-                        roles.hand(call, code);
-                    }
+                    (Some(call), _) => runs.push((call, code)),
                     (None, Some(index)) => {
                         handed.insert(one.tool);
-                        roles.give(code, index, Role::Args(held.added.clone()));
+                        gets.push(((code, index), Role::Args(held.added.clone())));
                     }
                     (None, None) => {}
                 }
             }
             Takes::AsOne(index) => {
                 flow.hand(code, &name);
-                roles.give(code, *index, Role::args());
+                gets.push(((code, *index), Role::args()));
             }
             Takes::AsText(index) => {
                 flow.hand(code, &name);
-                roles.give(code, *index, Role::Raw);
+                gets.push(((code, *index), Role::Raw));
             }
             Takes::Each => {}
+        }
+    }
+    roles.give(gets);
+    // The code of one tool may call another one.
+    for _ in 0..MAX_ROUNDS {
+        if !roles.hand(&runs) {
+            break;
         }
     }
     for (function, name) in alone(&flow, given) {
@@ -119,6 +125,7 @@ pub(super) fn read<'s>(
     for _ in 0..MAX_ROUNDS {
         picked = find(&flow, &files);
         let mut is_new = false;
+        let mut runs = Vec::new();
         for one in &picked.picks {
             let Some(function) = one.function else {
                 continue;
@@ -126,10 +133,9 @@ pub(super) fn read<'s>(
             flow.hand(function, &Names::only([one.name.clone()]));
             // What a table holds may ask for the name once more.
             is_new |= files.insert(function.file);
-            if let Some(call) = one.call {
-                is_new |= roles.hand(call, function);
-            }
+            runs.extend(one.call.map(|call| (call, function)));
         }
+        is_new |= roles.hand(&runs);
         if !is_new {
             break;
         }

@@ -168,6 +168,14 @@ impl<'p, 's> Roles<'p, 's> {
             return along(role);
         }
         if let Some(role) = self.given_by_callers(function, param) {
+            let written = parameter(module, param).filter(|_| param.path.is_empty());
+            let kind = written.and_then(|written| module.tree.child(written, "type"));
+            let is_text = kind
+                .is_some_and(|kind| is_text_type(module.tree.text(kind).trim_start_matches(':')));
+            // What takes a text gets one made of the call.
+            if is_text && role.is_a_call() {
+                return None;
+            }
             // What takes an object gets one, wherever the text was parsed.
             let is_object = role == Role::Raw && is_typed_as_object(module, param);
             return Some(if is_object {

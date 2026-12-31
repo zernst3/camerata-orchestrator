@@ -109,6 +109,14 @@ pub(super) fn is_call_type(word: &str) -> bool {
     LIBRARIES.iter().any(|l| l.types.contains(&word))
 }
 
+/// Whether what a parameter says it takes is a text and nothing else: `str | None`, `string`.
+pub(super) fn is_text_type(written: &str) -> bool {
+    let mut kinds = written.split('|').map(str::trim);
+    let is_text = |kind| matches!(kind, "str" | "string");
+    kinds.clone().any(is_text)
+        && kinds.all(|kind| is_text(kind) || matches!(kind, "None" | "null" | "undefined"))
+}
+
 /// Whether the `type` of an item says that it answers a tool call.
 pub(super) fn is_answer_type(word: &str) -> bool {
     LIBRARIES.iter().any(|l| l.answers.contains(&word))

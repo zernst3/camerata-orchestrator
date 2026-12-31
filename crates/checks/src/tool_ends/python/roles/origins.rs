@@ -281,11 +281,23 @@ impl<'p, 's> Roles<'p, 's> {
         if found == Some(Role::Raw) && self.is_an_object(function, index, name) {
             return Some(Role::args());
         }
+        let parameters = self.program.parameters(function);
+        let annotation = parameters.get(index).and_then(|p| p.annotation);
+        let is_text = annotation.is_some_and(|node| {
+            let written = self.program.source(At { node, ..function });
+            is_text_type(
+                written
+                    .trim_start_matches("Optional[")
+                    .trim_end_matches(']'),
+            )
+        });
+        // What takes a text gets one made of the call.
+        if is_text && found.as_ref().is_some_and(Role::is_a_call) {
+            return None;
+        }
         if found.is_some() {
             return found;
         }
-        let parameters = self.program.parameters(function);
-        let annotation = parameters.get(index)?.annotation;
         let has_type = annotation.is_some_and(|node| {
             let written = self.program.source(At { node, ..function });
             let last = written.trim_matches(['"', '\'']).rsplit('.').next();
