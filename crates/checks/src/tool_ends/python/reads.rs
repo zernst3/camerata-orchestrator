@@ -221,14 +221,19 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
         let name = found.start.name;
         let is_own = found.start.within.is_some();
-        let described = self.described.get(name).filter(|all| !all.is_empty());
+        let described = self.described.get(name);
+        // Code for every tool notes something down, and that of this one takes no arguments.
+        let is_bare = described.is_some_and(BTreeSet::is_empty) && !found.uses_arguments;
+        let described = described.filter(|all| !all.is_empty());
         // The other end of a field with a wrong name is one that no code is seen to take. When
         // each has its place, what goes on out of sight hides nothing of that kind.
         let is_explained = |one: &Use| {
-            described.is_some_and(|fields| {
-                let mut fields = fields.iter();
-                fields.all(|key| found.reads.contains_key(key) || one.takes.contains(key))
-            })
+            let is_shared = one.names.listed().is_none_or(|names| names.len() > 1);
+            (is_bare && is_shared)
+                || described.is_some_and(|fields| {
+                    let mut fields = fields.iter();
+                    fields.all(|key| found.reads.contains_key(key) || one.takes.contains(key))
+                })
         };
         let hiding = self.uses.iter().filter(|one| {
             one.hides_fields
@@ -405,6 +410,22 @@ impl<'s> Runner<'_, '_, '_, 's> {
         })
     }
 
+    /// Whether a call in a function that gets single fields gives on one of those, and not only
+    /// what another tool gives there.
+    fn gives_for_it(&self, call: At, found: &Found<'_>) -> bool {
+        found.seen.only.is_none() || {
+            let arguments = self.program().arguments(call);
+            !arguments.iter().any(|a| {
+                let at = At {
+                    node: a.value,
+                    ..call
+                };
+                let role = self.flow.roles.of(at);
+                matches!(role, Some(Role::Args(_) | Role::Checked(..)))
+            })
+        }
+    }
+
     /// Whether it gives more of a tool call than its name and the values of fields.
     fn gives_more_than_a_field(&self, call: At) -> bool {
         let arguments = self.program().arguments(call);
@@ -463,7 +484,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if !tree.is(at.node, "call") {
                 continue;
             }
-            let gives = self.gives(*at);
+            let gives = self.gives(*at) && self.gives_for_it(*at, found);
             let function = self.flow.roles.callee(*at);
             let function = function.filter(|function| gives || self.flow.is_inner(*function));
             let choices = self.flow.roles.choices(*at);
@@ -557,8 +578,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// Whether the place has to do with this tool. In a function that gets single fields, the name
     /// of one that only another tool gives has not.
     fn is_given(&self, tree: &Syntax<'s>, at: At, found: &Found<'_>) -> bool {
-        let Some(Role::Field(key, _)) = self.flow.roles.of(at) else {
-            return true;
+        let key = match self.flow.roles.of(at) {
+            Some(Role::Field(key, _)) => key,
+            // All of the arguments are what another tool gives here.
+            Some(Role::Args(_) | Role::Checked(..)) => return found.seen.only.is_none(),
+            _ => return true,
         };
         // `offset or 1` holds the field that `offset` does.
         found.seen.gets(&key)

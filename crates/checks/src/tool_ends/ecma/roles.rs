@@ -493,8 +493,9 @@ impl<'p, 's> Roles<'p, 's> {
         if let Some(role) = self.handed_on(module, at, function) {
             return role;
         }
-        let returns = self.program.returns(function);
-        returned(returns.into_iter().filter_map(|r| self.of(r)))
+        let returns = self.program.returns(function).into_iter();
+        let mut returns = returns.filter(|r| self.checks_what_it_gets(module, at, function, *r));
+        returned(returns.by_ref().filter_map(|r| self.of(r)))
     }
 
     /// Whether the code in `node` compares the `type` of `name`, or of anything when no name is

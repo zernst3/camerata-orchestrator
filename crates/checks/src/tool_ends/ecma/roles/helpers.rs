@@ -47,6 +47,45 @@ impl<'s> Roles<'_, 's> {
         )
     }
 
+    /// Whether what `function` gives back at `given` has to do with the tool call here. One that
+    /// only checks a parameter, `(row) => schema.parse(row)`, checks for other code as well.
+    pub(super) fn checks_what_it_gets(
+        &self,
+        module: &Module<'s>,
+        call: At,
+        function: At,
+        given: At,
+    ) -> bool {
+        let checked = || {
+            let Value::Code(check) = self.program.value(given) else {
+                return None;
+            };
+            let from = self.program.module(check.file)?;
+            let node = from.bare(check.node);
+            let callee = from.tree.child(node, "function")?;
+            let method = from.tree.text(from.tree.child(callee, "property")?);
+            let first = *from.arguments(node).first()?;
+            let first = At {
+                node: first,
+                ..check
+            };
+            let is_check = matches!(
+                method,
+                "parse" | "parseAsync" | "safeParse" | "safeParseAsync"
+            );
+            is_check.then(|| self.parameter_at(first, function, MAX_HELPER_STEPS))?
+        };
+        let Some((index, _)) = checked() else {
+            return true;
+        };
+        let arguments = module.arguments(call.node);
+        let given = arguments.get(index).map(|node| At {
+            node: *node,
+            ..call
+        });
+        given.is_none_or(|at| self.of(at).is_some())
+    }
+
     fn gives_back(&self, function: At, left: usize) -> Given<'s> {
         if let Some(known) = self.helpers.borrow().get(&function) {
             return known.clone();

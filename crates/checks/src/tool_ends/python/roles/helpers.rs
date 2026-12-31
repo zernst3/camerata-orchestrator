@@ -7,7 +7,7 @@ use super::super::passed::given;
 use super::{copies, Role, Roles};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::At;
-use crate::extract::python_program::{Bound, Name};
+use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
 use crate::tool_ends::added::{Added, ANY};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before};
 
@@ -33,6 +33,38 @@ impl<'s> Roles<'_, 's> {
             Some(Role::Field(..)) => None,
             role => role,
         })
+    }
+
+    /// Whether what `to` gives back at `returned` has to do with the tool call here. One that only
+    /// checks a parameter, `return Row.model_validate(row)`, checks for other code as well.
+    pub(super) fn checks_what_it_gets(&self, call: At, to: At, returned: At) -> bool {
+        let program = self.program;
+        let checked = || {
+            let Value::Code(check) = program.value(returned) else {
+                return None;
+            };
+            let callee = program.child(check, "function")?;
+            let first = *program.arguments(check).first()?;
+            let method = program.child(callee, "attribute");
+            let is_check = method.is_some_and(|method| {
+                matches!(
+                    program.source(method),
+                    "model_validate" | "model_validate_json" | "parse_obj" | "parse_raw"
+                )
+            });
+            let first = At {
+                node: first.value,
+                ..check
+            };
+            // `Row(**row)`.
+            (is_check || first_is_spread(program, check)).then(|| self.parameter_at(first, to))?
+        };
+        let Some((index, _)) = checked() else {
+            return true;
+        };
+        let mut given = given(program, call, to).into_iter();
+        let given = given.find(|(own, _)| *own == index);
+        given.is_none_or(|(_, argument)| self.of(argument).is_some())
     }
 
     fn gives_back(&self, function: At, left: usize) -> Given {
@@ -231,4 +263,12 @@ fn one_parameter(all: impl Iterator<Item = Given>) -> Given {
         });
     }
     found
+}
+
+/// Whether a call gets `**fields` first.
+fn first_is_spread(program: &PythonProgram<'_>, call: At) -> bool {
+    let arguments = program.arguments(call);
+    arguments
+        .first()
+        .is_some_and(|first| first.star == Star::Two)
 }

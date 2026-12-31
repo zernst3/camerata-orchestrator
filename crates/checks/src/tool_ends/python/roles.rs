@@ -481,7 +481,9 @@ impl<'p, 's> Roles<'p, 's> {
             return role;
         }
         let returns = self.held.returns(self.program, function);
-        returned(returns.iter().filter_map(|r| self.of(*r)))
+        let returns = returns.iter();
+        let mut returns = returns.filter(|r| self.checks_what_it_gets(at, function, **r));
+        returned(returns.by_ref().filter_map(|r| self.of(*r)))
     }
 
     fn method(&self, at: At, on: At, method: &str, first: Option<At>) -> Option<Role> {

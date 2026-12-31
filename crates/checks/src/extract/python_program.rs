@@ -376,10 +376,16 @@ impl<'s> PythonProgram<'s> {
         match bound {
             [Bound::Value(node)] => self.follow(here(*node), left),
             [Bound::Definition(node)] => Value::Code(here(*node)),
-            [Bound::Param { function, index }] => Value::Param {
-                function: here(*function),
-                index: *index,
-            },
+            [Bound::Param { function, index }] => {
+                let function = here(*function);
+                match self.class_given(function).filter(|_| *index == 0) {
+                    Some(class) => Value::Code(class),
+                    None => Value::Param {
+                        function,
+                        index: *index,
+                    },
+                }
+            }
             [Bound::Import { module, name }] => self.imported(file, id, module, *name, left),
             _ => Value::Unknown,
         }
@@ -625,8 +631,18 @@ impl<'s> PythonProgram<'s> {
     }
 
     fn is_static(&self, function: At) -> bool {
+        self.is_decorated(function, "staticmethod")
+    }
+
+    fn is_decorated(&self, function: At, with: &str) -> bool {
         let decorators = self.decorators(function);
-        decorators.iter().any(|d| self.source(*d) == "staticmethod")
+        decorators.iter().any(|d| self.source(*d) == with)
+    }
+
+    /// The class that a `@classmethod` gets first: `cls`.
+    fn class_given(&self, function: At) -> Option<At> {
+        let class = self.class_of_method(function)?;
+        self.is_decorated(function, "classmethod").then_some(class)
     }
 
     /// The expressions after the `@` above a function or a class.
@@ -1490,6 +1506,8 @@ mod tests {
         }
         let inside = "class A:\n    x = 1\n    def f(self): show(self.x)";
         assert_eq!(value_of(inside), "a.py:2 1");
+        let of_class = "class A:\n    x = 1\n    @classmethod\n    def f(cls): show(cls)";
+        assert_eq!(value_of(of_class), "a.py:1 class A:");
         let fixed = "class A:\n    x = 1\n    @staticmethod\n    def f(self): show(self.x)";
         assert_eq!(value_of(fixed), "?");
         // A class of a package may bring its own `x`.
