@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use super::about;
+use super::choices;
 use super::dicts::{dict, first_argument, members};
 use super::named::named;
 use crate::client_server::syntax::At;
@@ -255,6 +256,11 @@ fn fields_of(program: &PythonProgram<'_>, class: At) -> (DescribedFields, bool) 
                 // What fills it when the model gives nothing is not worked out for `Field(..)`.
                 let is_none = given.is_some_and(|given| program.source(given) == "None");
                 let about = about::of_type(kind, !needed && !is_none);
+                let written = tree.child(line, "type").map(here);
+                let about = match written {
+                    Some(kind) => choices::with_choices(program, kind, about),
+                    None => about,
+                };
                 fields.about.insert(name.to_string(), about);
                 fields.needed.insert(name.to_string(), needed);
             }

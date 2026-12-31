@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::choices;
 use super::objects::{constant, members, object};
 use super::schema::{field_of, is_zod, made_value, method, zod, MAX_CHAIN};
 use crate::client_server::syntax::{At, Program, Value};
@@ -99,7 +100,10 @@ fn base(program: &Program<'_>, name: &str, call: At, first: Option<At>) -> About
                 fields.map(|fields| fields.needed.into_keys().collect()),
             ))
         }
-        "enum" => match first.and_then(|list| texts(program, list)) {
+        // zod 4 takes an `enum` of the language here as well.
+        "enum" | "nativeEnum" => match first
+            .and_then(|list| texts(program, list).or_else(|| choices::of_enum(program, list)))
+        {
             Some(values) => one_of(Some(values)),
             // The values of a list or an object that is not shown.
             None => About::default(),
@@ -118,6 +122,9 @@ pub(super) fn texts(program: &Program<'_>, at: At) -> Option<BTreeSet<String>> {
         return None;
     };
     let tree = &program.module(list.file)?.tree;
+    if tree.is(list.node, "call_expression") {
+        return choices::of_values(program, list);
+    }
     if !tree.is(list.node, "array") {
         return None;
     }

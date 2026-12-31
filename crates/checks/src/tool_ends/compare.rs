@@ -9,7 +9,7 @@ mod handed;
 
 use super::fits::{listed, misfits, Unless};
 use super::form::{
-    Answer, Change, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
+    Answer, Change, Described, Dispatch, How, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
 };
 use super::reasons::{
     ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_HAVE_MORE, MAY_HOLD_CODE,
@@ -675,7 +675,8 @@ impl<'a> Comparison<'a> {
                 });
                 let described_instead = unread_instead(tool, runs, field).or(swapped);
                 let is_spelling = described_instead.is_some_and(|o| spelled_alike(field, o));
-                let has_default = matches!(read.need, Need::Copes | Need::Compared);
+                let has_default = matches!(read.need, Need::Copes | Need::Compared)
+                    && !is_refused_without(runs, field);
                 // With a default the wish of the model is lost all the same when it stands under
                 // another spelling.
                 let is_plain = has_default && !is_spelling && swapped.is_none();
@@ -863,6 +864,18 @@ impl<'a> Comparison<'a> {
             self.open(tool, more, more_at);
         }
     }
+}
+
+/// Whether the code always gives up when the field is missing: `if not args.get("berth"): raise ..`.
+fn is_refused_without(runs: &[&Run], field: &str) -> bool {
+    let mut uses = runs.iter().filter_map(|run| run.uses.get(field)).flatten();
+    uses.any(|one| {
+        let insists = match &one.how {
+            How::Insists(insists) => Some(insists),
+            _ => None,
+        };
+        one.always && insists.is_some_and(|i| i.missing && !i.at_times)
+    })
 }
 
 fn is_of_provider(tool: &Described) -> bool {

@@ -29,6 +29,8 @@ mod answers;
 mod aside;
 mod beside;
 mod by_names;
+mod choices;
+mod collected;
 mod described;
 mod dicts;
 mod dispatch;

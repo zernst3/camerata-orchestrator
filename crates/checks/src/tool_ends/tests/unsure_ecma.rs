@@ -246,15 +246,14 @@ fn a_field_the_model_must_give_and_nobody_reads_is_said() {
             "if (name === \"get_order\") {{ {load} }}\nif (name === \"refund_order\") return pay(args.orderId, args.amount);"
         )
     };
-    for load in [
-        "if (!args.id) return { error: \"id is required\" }; return orders.load(args.id);",
-        "return orders.list(args.id ?? 10);",
-        "return orders.all();",
-    ] {
+    for load in ["return orders.list(args.id ?? 10);", "return orders.all();"] {
         let found = with(&run(load));
         assert_eq!(found.agree, 1, "{load}");
         first_is_open(&found, "`orderId`");
     }
+    // Without `id` it always gives up, and the model never gives one.
+    let always = "if (!args.id) return { error: \"id is required\" }; return orders.load(args.id);";
+    assert_eq!(with(&run(always)).differences.len(), 1);
     // One it may leave out is no end of its own.
     silent(&with(&run("return orders.load(args.orderId);")), 2);
 }

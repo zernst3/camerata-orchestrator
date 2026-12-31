@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 
 use super::about::texts;
+use super::collected::all_at_once;
 use super::dicts::bare;
 use super::flow::operator;
-use super::insists::{insists, insists_on_key, is_filled, refuses};
+use super::insists::{insists, insists_on_all, insists_on_key, is_filled, refuses};
 use super::refusals::refusals;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -104,6 +105,29 @@ impl<'s> Fits<'_, '_, 's> {
         })
     }
 
+    /// What it does where it asks for several fields at once at `at`: `REQUIRED - args.keys()`.
+    pub(super) fn asks_all(&self, tree: &Syntax<'s>, at: At) -> Vec<(String, FieldUse)> {
+        let Some((keys, said)) = all_at_once(self.program, self.roles, at) else {
+            return Vec::new();
+        };
+        let mut found = said
+            .into_iter()
+            .filter_map(|(node, truth)| insists_on_all(self.program, At { node, ..at }, truth));
+        let Some((mut insists, by)) = found.next() else {
+            return Vec::new();
+        };
+        insists.at_times = self.is_at_times(tree, by);
+        let uses = keys.into_iter().map(|key| {
+            let one = FieldUse {
+                always: self.always(tree, by, &key),
+                place: self.program.place(at),
+                how: How::Insists(insists.clone()),
+            };
+            (key, one)
+        });
+        uses.collect()
+    }
+
     /// Whether the comparison `node` of `value` stands beside another one of the same value:
     /// `kind != "a" and kind != "b"`.
     fn is_one_of_several(&self, tree: &Syntax<'s>, node: NodeId, value: NodeId) -> bool {
@@ -179,31 +203,16 @@ impl<'s> Fits<'_, '_, 's> {
                     .child(up, "attribute")
                     .map(|n| tree.text(n).to_string());
                 let is_call = tree.is(tree.parent(up), "call") && tree.field(up) == "function";
-                vec![takes(name, is_call)]
+                // `kind.value == "ship"` holds one of an `Enum` against a text.
+                let is_value = name.as_deref() == Some("value") && !is_call;
+                let mut found = vec![takes(name, is_call)];
+                if is_value && tree.is(tree.parent(up), "comparison_operator") {
+                    found.extend(self.compared(tree, here(up)));
+                }
+                found
             }
             "subscript" if field == "value" => vec![takes(None, false)],
-            "comparison_operator" => {
-                let sides = operands(tree, up);
-                let [left, right] = sides.as_slice() else {
-                    return Vec::new();
-                };
-                let other = if *left == node { *right } else { *left };
-                match operator(tree, up).as_str() {
-                    "!=" if self.is_one_of_several(tree, up, node) => {
-                        let found = self.program.text(here(other));
-                        found.map(How::LeavesOut).into_iter().collect()
-                    }
-                    "==" | "!=" => texts_of(vec![other]),
-                    "in" | "not in" if *left == node => {
-                        let list = bare(self.program, here(*right));
-                        let is_written = matches!(tree.kind(list.node), "list" | "tuple" | "set");
-                        let found = texts(self.program, list).filter(|_| is_written);
-                        found.into_iter().flatten().map(How::Is).collect()
-                    }
-                    "in" | "not in" => vec![takes(None, false)],
-                    _ => Vec::new(),
-                }
-            }
+            "comparison_operator" => self.compared(tree, here(node)),
             "match_statement" if field == "subject" => {
                 let cases = tree.child(up, "body").into_iter();
                 let cases = cases.flat_map(|body| tree.children(body));
@@ -228,6 +237,35 @@ impl<'s> Fits<'_, '_, 's> {
                     _ => Vec::new(),
                 }
             }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The texts that the value at `at` is held against in a comparison.
+    fn compared(&self, tree: &Syntax<'s>, at: At) -> Vec<How> {
+        let here = |node| At { node, ..at };
+        let (node, up) = (at.node, tree.parent(at.node));
+        let sides = operands(tree, up);
+        let [left, right] = sides.as_slice() else {
+            return Vec::new();
+        };
+        let other = if *left == node { *right } else { *left };
+        match operator(tree, up).as_str() {
+            "!=" if self.is_one_of_several(tree, up, node) => {
+                let found = self.program.text(here(other));
+                found.map(How::LeavesOut).into_iter().collect()
+            }
+            "==" | "!=" => {
+                let found = self.program.text(here(other));
+                found.map(How::Is).into_iter().collect()
+            }
+            "in" | "not in" if *left == node => {
+                let list = bare(self.program, here(*right));
+                let is_written = matches!(tree.kind(list.node), "list" | "tuple" | "set");
+                let found = texts(self.program, list).filter(|_| is_written);
+                found.into_iter().flatten().map(How::Is).collect()
+            }
+            "in" | "not in" => vec![takes(None, false)],
             _ => Vec::new(),
         }
     }

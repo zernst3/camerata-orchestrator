@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::choices;
 use super::dicts::{dict, members};
 use super::makers::filled_by_the_model;
 use crate::client_server::syntax::At;
@@ -43,6 +44,9 @@ pub(super) fn texts(program: &PythonProgram<'_>, list: At) -> Option<BTreeSet<St
         return None;
     };
     let tree = program.tree(list.file)?;
+    if tree.is(list.node, "list_comprehension") {
+        return choices::of_each(program, list);
+    }
     if !matches!(tree.kind(list.node), "list" | "tuple" | "set")
         || !program.changes(list).is_empty()
     {
@@ -68,6 +72,10 @@ pub(super) fn of_signature(program: &PythonProgram<'_>, function: At) -> Describ
             .map_or("", |node| program.source(here(node)));
         let default = parameter.default.map(|node| program.source(here(node)));
         let about = of_type(kind, default.is_some_and(|default| default != "None"));
+        let about = match parameter.annotation {
+            Some(kind) => choices::with_choices(program, here(kind), about),
+            None => about,
+        };
         let name = parameter.name.to_string();
         fields.needed.insert(name.clone(), default.is_none());
         fields.about.insert(name, about);

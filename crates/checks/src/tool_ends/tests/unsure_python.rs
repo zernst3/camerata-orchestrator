@@ -208,14 +208,12 @@ fn a_field_the_model_must_give_and_nobody_reads_is_said() {
             "if name == \"get_order\":\n{load}\nif name == \"refund_order\":\n    return pay(args[\"order_id\"], args[\"amount\"])"
         ))
     };
-    for load in [
-        "    key = args.get(\"id\")\n    if not key:\n        return \"id is required\"\n    return db.load(key)",
-        "    return db.all()",
-    ] {
-        let found = run(load);
-        assert_eq!(found.agree, 1, "{load}");
-        first_is_open(&found, "`order_id`");
-    }
+    let found = run("    return db.all()");
+    assert_eq!(found.agree, 1);
+    first_is_open(&found, "`order_id`");
+    // Without `id` it always gives up, and the model never gives one.
+    let always = "    key = args.get(\"id\")\n    if not key:\n        return \"id is required\"\n    return db.load(key)";
+    assert_eq!(run(always).differences.len(), 1);
 }
 
 #[test]

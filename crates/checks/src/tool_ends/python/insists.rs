@@ -1,6 +1,7 @@
 //! Code that gives up when a field is missing or of another kind:
 //! `if not args.get("body"): raise ..`.
 
+use super::collected::said_for_all;
 use super::dicts::bare;
 use super::flow::operator;
 use super::missing::leaves;
@@ -179,10 +180,29 @@ fn climb(
                 let gives_up = is_asked && !truth && !is_mended_later(tree, up);
                 return gives_up.then_some((insists, At { node: up, ..at }));
             }
+            // `[key for key in REQUIRED if key not in args]`: what is said of the whole list.
+            "if_clause" | "list_comprehension" | "generator_expression" => {
+                let said = said_for_all(program, At { node, ..at }, truth);
+                return said.into_iter().find_map(|(node, truth)| {
+                    climb(program, At { node, ..at }, insists.clone(), truth, value)
+                });
+            }
             _ => return None,
         }
         node = up;
     }
+}
+
+/// What the code insists on where all names are asked at once by the condition at `at`. `truth`:
+/// whether that holds when one is missing.
+pub(super) fn insists_on_all(program: &PythonProgram<'_>, at: At, truth: bool) -> Option<Found> {
+    let insists = Insists {
+        kind: None,
+        missing: true,
+        no: false,
+        at_times: false,
+    };
+    climb(program, at, insists, truth, "")
 }
 
 /// Whether an empty text stands in when there is no value: `args.get("body", "")`,

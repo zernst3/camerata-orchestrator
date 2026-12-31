@@ -788,6 +788,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     uses.entry(key).or_default().extend(found);
                 }
             }
+            if is_for_it {
+                let is_of_the_model = |key: &str| match self.flow.roles.of(*at) {
+                    Some(Role::Args(added)) => added.by(key) == Some(By::Model),
+                    _ => false,
+                };
+                for (key, one) in fits.asks_all(tree, *at) {
+                    if is_of_the_model(&key) {
+                        uses.entry(key).or_default().push(one);
+                    }
+                }
+            }
             // `if not args.get(key): raise ..` in a loop over the names.
             let named = named_by_callers(program, self.flow.roles, *at).filter(|_| is_for_it);
             for (key, by, _) in named.into_iter().flatten().filter(|(_, by, _)| by == at) {

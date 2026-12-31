@@ -1,5 +1,6 @@
 //! Code that gives up when a field is missing or of another kind: `if (!args.body) throw ..`.
 
+use super::collected::said_for_all;
 use super::fits::dressed;
 use super::missing::leaves;
 use super::needs::has_default;
@@ -174,6 +175,13 @@ fn climb(
                 let then = tree.child(up, field)?;
                 let gives_up = refuses(module, then) && !is_mended_later(module, up);
                 return gives_up.then_some((insists, At { node: up, ..at }));
+            }
+            // `REQUIRED.filter((key) => !args[key])`: what is said of the whole list.
+            "arrow_function" | "return_statement" => {
+                let said = said_for_all(module, node, truth);
+                return said.into_iter().find_map(|(node, truth)| {
+                    climb(program, At { node, ..at }, insists.clone(), truth, value)
+                });
             }
             _ => return None,
         }
