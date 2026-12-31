@@ -11,7 +11,7 @@ mod helpers;
 mod origins;
 mod results;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -27,12 +27,10 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
 use crate::tool_ends::added::{Added, By, Writes, ANY, OTHERS};
+use crate::tool_ends::memo::Memo;
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
-use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
-/// Expressions followed into one another for one question.
-const MAX_DEPTH: usize = 40;
 /// Functions followed for the keys they add to a dict they are given.
 const MAX_ADDING: usize = 3;
 
@@ -78,7 +76,7 @@ impl Role {
 
 pub(super) struct Roles<'p, 's> {
     program: &'p PythonProgram<'s>,
-    known: RefCell<ByPlace<Option<Role>>>,
+    known: Memo<Role>,
     /// Names that are no part of a tool call wherever they stand, and what each parameter gets.
     /// Only what was asked for by itself: in the middle of a question some answers are missing.
     nothing: RefCell<HashSet<(FileId, Name<'s>)>>,
@@ -94,7 +92,6 @@ pub(super) struct Roles<'p, 's> {
     /// The classes of the repository that keep a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
     held: Held,
-    depth: Cell<usize>,
 }
 
 /// A place that sets keys in a dict.
@@ -110,7 +107,7 @@ impl<'p, 's> Roles<'p, 's> {
         let handed = calls.map(|(code, index, role)| ((code, index), role));
         Roles {
             program,
-            known: RefCell::default(),
+            known: Memo::default(),
             nothing: RefCell::default(),
             params: RefCell::default(),
             compared: RefCell::default(),
@@ -119,7 +116,6 @@ impl<'p, 's> Roles<'p, 's> {
             helpers: RefCell::default(),
             carriers: RefCell::default(),
             held: Held::default(),
-            depth: Cell::new(0),
         }
     }
 
@@ -189,7 +185,7 @@ impl<'p, 's> Roles<'p, 's> {
 
     /// What was worked out without something may be wrong with it.
     fn forget(&self) {
-        self.known.borrow_mut().clear();
+        self.known.clear();
         self.nothing.borrow_mut().clear();
         self.params.borrow_mut().clear();
         self.writes.borrow_mut().clear();
@@ -240,28 +236,19 @@ impl<'p, 's> Roles<'p, 's> {
     /// What the expression at `at` is.
     pub(super) fn of(&self, at: At) -> Option<Role> {
         let at = bare(self.program, at);
-        if self.depth.get() == 0 && self.carriers.borrow().is_none() {
+        if self.known.is_idle() && self.carriers.borrow().is_none() {
             // They are looked for first: in the middle of a question some answers are missing.
             self.carriers();
         }
-        if let Some(known) = self.known.borrow().get(&at) {
-            return known.clone();
-        }
-        if !holds_a_value(self.program.kind(at)) || self.depth.get() >= MAX_DEPTH {
+        if !holds_a_value(self.program.kind(at)) {
             return None;
         }
-        // A value made from itself has no role by going round once more.
-        self.known.borrow_mut().insert(at, None);
-        self.depth.set(self.depth.get() + 1);
-        let tree = self.program.tree(at.file);
-        let found = tree.and_then(|tree| {
+        self.known.ask(at, &|at| {
+            let tree = self.program.tree(at.file)?;
             let found = self.look(tree, at);
             // `args["id"] = ..` writes it.
             found.filter(|role| !matches!(role, Role::Field(..)) || !is_set(tree, at.node))
-        });
-        self.depth.set(self.depth.get() - 1);
-        self.known.borrow_mut().insert(at, found.clone());
-        found
+        })
     }
 
     fn look(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
@@ -636,7 +623,7 @@ impl<'p, 's> Roles<'p, 's> {
         if given_roles.is_empty() {
             given_roles = given(&later);
         }
-        if given_roles.is_empty() && self.depth.get() == 1 {
+        if given_roles.is_empty() && self.known.is_sure() {
             self.nothing.borrow_mut().insert((at.file, name));
         }
         // `if isinstance(args, str): args = json.loads(args)`: from there on they are parsed.

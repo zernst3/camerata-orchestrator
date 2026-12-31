@@ -40,7 +40,7 @@ impl<'s> Parts<'_, 's> {
             return known.clone();
         }
         let found = held.map(|at| self.of(*at)).fold(None, Part::join);
-        if self.depth.get() <= 1 {
+        if self.known.is_sure() {
             let mut held_as = self.held_as.borrow_mut();
             held_as.insert(field, found.clone());
         }

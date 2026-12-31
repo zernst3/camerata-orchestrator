@@ -102,6 +102,7 @@ impl Found<'_> {
     /// A field whose name stands elsewhere than the code that reads it.
     fn read(&mut self, program: &Program<'_>, named: Named, is_for_it: bool) {
         let mut read = Read::new(named.need, Place::of(program, named.by));
+        read.any_of = named.any_of;
         if is_for_it || read.need == Need::Copes {
             add(&mut self.reads, &named.key, read);
         } else {
@@ -659,6 +660,14 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
             // Read once whatever other fields there are, it is needed.
             if known.instead_of != read.instead_of {
                 known.instead_of = None;
+            }
+            // Other names beside it in another place: only what stands in both. One call may be
+            // read twice, as a list that is given and as each name of it.
+            if known.place != read.place || !read.any_of.is_empty() {
+                match known.any_of.is_empty() && known.place == read.place {
+                    true => known.any_of.clone_from(&read.any_of),
+                    false => known.any_of.retain(|name| read.any_of.contains(name)),
+                }
             }
             known.is_asked |= read.is_asked;
             // One place that puts something else there copes with it.

@@ -63,6 +63,8 @@ pub(super) const DESCRIPTION_USED: &str = "the description goes on in a way that
 pub(super) const DAMAGED_DESCRIPTION: &str =
     "a part of the file that describes it could not be read";
 pub(super) const MAY_HAVE_MORE: &str = "the description may have more fields than the code shows";
+pub(super) const MAY_GIVE_MORE: &str =
+    "the description lets the model give fields that it does not name";
 pub(super) const MAY_HOLD_CODE: &str =
     "its object may hold the code that runs it, and the code does not show it";
 pub(super) const NOTHING_SEEN: &str = "no code is seen that runs it";

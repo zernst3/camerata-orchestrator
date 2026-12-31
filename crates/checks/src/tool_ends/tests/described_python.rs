@@ -80,7 +80,6 @@ requests.post(url, json={"name": "x", "parameters": {"type": "object"}})
 #[test]
 fn a_schema_that_allows_or_hides_more_fields_is_not_whole() {
     for schema in [
-        r#"{"type": "object", "properties": {"b": {}}, "additionalProperties": True}"#,
         r#"{"type": "object", "properties": {"b": {}, **more}}"#,
         r#"{"type": "object", "properties": {"b": {}, key: {}}}"#,
         r#"{"type": "object", "properties": {"b": {}}, "anyOf": []}"#,
@@ -92,6 +91,9 @@ fn a_schema_that_allows_or_hides_more_fields_is_not_whole() {
             "{schema}"
         );
     }
+    // This one says so itself: that is a whole description.
+    let open = r#"T = [{"name": "a", "input_schema": {"type": "object", "properties": {"b": {}}, "additionalProperties": True}}]"#;
+    assert_eq!(described_in_python(open), ["a(b?) by code"]);
     // Fields that are added later count when the code shows them.
     let later = r#"
 S = {"type": "object", "properties": {"b": {}}}

@@ -256,37 +256,8 @@ impl<'p, 's> Roles<'p, 's> {
                 }
             });
             found = match (found, role) {
-                (Some(Role::Args(mut all)), Some(Role::Args(more))) => {
-                    all.join(more);
-                    Some(Role::Args(all))
-                }
-                (None, role) => role,
-                (Some(Role::Raw), Some(Role::Args(all))) => Some(Role::Args(all)),
-                (Some(one), Some(other)) if one.is_sifted() && other.is_sifted() => {
-                    Some(if one == other { one } else { Role::Sifted })
-                }
-                // One that is not checked may bring any field.
-                (Some(one), Some(Role::Args(all))) if one.is_sifted() => Some(Role::Args(all)),
-                (Some(Role::Args(mut all)), Some(Role::Field(..)))
-                | (Some(Role::Field(..)), Some(Role::Args(mut all))) => {
-                    all.set(OTHERS, false);
-                    Some(Role::Args(all))
-                }
-                (Some(one), Some(Role::Field(..))) | (Some(Role::Field(..)), Some(one))
-                    if one.is_sifted() =>
-                {
-                    let mut all = Added::default();
-                    all.set(OTHERS, false);
-                    Some(Role::Args(all))
-                }
-                (Some(one), Some(other))
-                    if one != other
-                        && [&one, &other].iter().any(|r| matches!(r, Role::Field(..))) =>
-                {
-                    // One further on may give all of the arguments.
-                    Some(Role::Field(NO_NAME, By::Others))
-                }
-                (found, _) => found,
+                (Some(one), Some(other)) => Some(one.or(other)),
+                (one, other) => one.or(other),
             };
         }
         found.filter(|role| !matches!(role, Role::Field(NO_NAME, _)))

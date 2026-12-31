@@ -51,14 +51,13 @@ impl<'s> Roles<'_, 's> {
                     Some(known) => {
                         known.made.extend(one.made);
                         // Parsed in one place, they are not a text in the other for its reader.
-                        if known.role == Role::Raw {
-                            known.role = one.role;
-                        }
+                        known.role = known.role.clone().or(one.role);
                     }
                     None => found.push(one),
                 }
             }
         }
+        found.sort_by_key(|one| (one.name, one.arguments));
         if !found.is_empty() {
             let imports = Imports::read(self.program);
             for one in &mut found {
@@ -68,7 +67,7 @@ impl<'s> Roles<'_, 's> {
         }
         let found = Rc::new(found);
         // What was worked out without them may be wrong now.
-        self.known.borrow_mut().clear();
+        self.known.clear();
         self.writes.borrow_mut().clear();
         *self.carriers.borrow_mut() = Some(Rc::clone(&found));
         found

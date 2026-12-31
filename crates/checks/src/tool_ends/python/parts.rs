@@ -3,7 +3,7 @@
 mod objects;
 mod used;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::dicts::{bare, dict, first_argument, holds_a_value, is_dict, members, outside};
@@ -13,11 +13,9 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{is_function, Bound, Name, PythonProgram, Value};
 use crate::tool_ends::form::{Described, Unsure};
+use crate::tool_ends::memo::Memo;
 use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
 use crate::tool_ends::quick::ByPlace;
-
-/// Expressions followed into one another.
-const MAX_DEPTH: usize = 40;
 
 /// Functions of Python that give back what they get, or its items in another order.
 const SAME: &[&str] = &[
@@ -36,7 +34,7 @@ struct Parts<'p, 's> {
     answers: &'p HashSet<At>,
     /// The descriptions, and the dicts they are made of.
     written: ByPlace<Part>,
-    known: RefCell<ByPlace<Option<Part>>>,
+    known: Memo<Part>,
     /// What each name holds, and each field. Only what was asked for by itself: in the middle of a
     /// question some answers are missing.
     names: RefCell<HashMap<(FileId, Name<'s>), Option<Part>>>,
@@ -55,7 +53,6 @@ struct Parts<'p, 's> {
     held: &'p Held,
     /// What the change that is looked at names.
     named: Named,
-    depth: Cell<usize>,
 }
 
 /// Leave the tools open whose description is changed later, or goes where it is not followed.
@@ -75,7 +72,7 @@ pub(super) fn read(
         answers: &handlers.lists,
         held,
         written: ByPlace::default(),
-        known: RefCell::default(),
+        known: Memo::default(),
         names: RefCell::default(),
         held_as: RefCell::default(),
         given_back: RefCell::default(),
@@ -85,7 +82,6 @@ pub(super) fn read(
         added: added(program),
         fields: HashMap::new(),
         named: Named::default(),
-        depth: Cell::new(0),
     };
     // Always in one order: what is found first can decide what is said.
     let mut written: Vec<_> = written.iter().collect();
@@ -179,7 +175,7 @@ impl<'s> Parts<'_, 's> {
 
     /// What was worked out without something may be wrong with it.
     fn forget(&self) {
-        self.known.borrow_mut().clear();
+        self.known.clear();
         self.names.borrow_mut().clear();
         self.held_as.borrow_mut().clear();
         self.given_back.borrow_mut().clear();
@@ -191,20 +187,13 @@ impl<'s> Parts<'_, 's> {
         if let Some(part) = self.written.get(&at) {
             return Some(part.clone());
         }
-        if let Some(known) = self.known.borrow().get(&at) {
-            return known.clone();
-        }
-        if !holds_a_value(self.program.kind(at)) || self.depth.get() >= MAX_DEPTH {
+        if !holds_a_value(self.program.kind(at)) {
             return None;
         }
-        // A value made from itself is nothing more by going round once more.
-        self.known.borrow_mut().insert(at, None);
-        self.depth.set(self.depth.get() + 1);
-        let tree = self.program.tree(at.file);
-        let found = tree.and_then(|tree| self.look(tree, at));
-        self.depth.set(self.depth.get() - 1);
-        self.known.borrow_mut().insert(at, found.clone());
-        found
+        self.known.ask(at, &|at| {
+            let tree = self.program.tree(at.file)?;
+            self.look(tree, at)
+        })
     }
 
     fn look(&self, tree: &Syntax<'s>, at: At) -> Option<Part> {
@@ -395,7 +384,7 @@ impl<'s> Parts<'_, 's> {
             let part = part.filter(|part| part.level <= Level::Tool);
             found = Part::join(found, part.map(|part| part.at(Level::List)));
         }
-        if self.depth.get() == 1 {
+        if self.known.is_sure() {
             let mut names = self.names.borrow_mut();
             names.insert((at.file, name), found.clone());
         }
@@ -510,7 +499,7 @@ impl<'s> Parts<'_, 's> {
         }
         let returns = self.held.returns(self.program, function);
         let found = returns.iter().map(|at| self.of(*at)).fold(None, Part::join);
-        if self.depth.get() <= 1 {
+        if self.known.is_sure() {
             let mut given_back = self.given_back.borrow_mut();
             given_back.insert(function, found.clone());
         }

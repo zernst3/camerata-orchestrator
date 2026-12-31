@@ -286,7 +286,7 @@ fn by_parameter(program: &Program<'_>, function: At, index: usize, left: usize) 
     let mut places = module.places_of((function.node, tree.text(name))).iter();
     let body = tree.child(function.node, "body")?;
     places.find_map(|node| {
-        let (insists, place) = look(
+        let (mut insists, place) = look(
             program,
             At {
                 node: *node,
@@ -294,8 +294,41 @@ fn by_parameter(program: &Program<'_>, function: At, index: usize, left: usize) 
             },
             left,
         )?;
+        insists.missing &= !leaves_without(module, place.node, tree.text(name));
         is_of_its_own(module, place.node, body).then_some(insists)
     })
+}
+
+/// `if (value === undefined) return null;` before the statement at `place`: without a value the
+/// function is done there and refuses nothing.
+fn leaves_without(module: &Module<'_>, place: NodeId, value: &str) -> bool {
+    let tree = &module.tree;
+    let before = tree.children(tree.parent(place));
+    let mut before = before.take_while(|node| *node != place);
+    before.any(|node| {
+        let part = |field| {
+            tree.child(node, field)
+                .filter(|_| tree.is(node, "if_statement"))
+        };
+        part("condition").is_some_and(|asked| holds_without(module, asked, value))
+            && part("consequence")
+                .is_some_and(|then| leaves(module, then) && !refuses(module, then))
+    })
+}
+
+/// Whether the condition at `node` holds where `value` is missing.
+fn holds_without(module: &Module<'_>, node: NodeId, value: &str) -> bool {
+    let tree = &module.tree;
+    let node = module.bare(node);
+    if says_there(module, node, value, false) {
+        return true;
+    }
+    let sides = ["left", "right"].map(|field| tree.child(node, field));
+    tree.child(node, "operator").map(|o| tree.text(o)) == Some("||")
+        && sides
+            .into_iter()
+            .flatten()
+            .any(|side| holds_without(module, side, value))
 }
 
 /// Whether the statement `node` stands in is one of `body` itself, in no branch and no loop.

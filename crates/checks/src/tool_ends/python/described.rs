@@ -344,7 +344,7 @@ impl Reader<'_, '_, '_> {
                 });
                 RunBy::Itself(None)
             }
-            None if self.may_hold_code(parts, outer) => RunBy::NotShown,
+            None if self.may_hold_code(parts, outer) => RunBy::NotShown(None),
             None => {
                 return Some(match self.beside(code, &fields) {
                     Some((runs, takes)) => self.add_own(code, code, name, fields, runs, takes),

@@ -106,3 +106,29 @@ fn a_loop_that_does_more_with_the_others_stays_open() {
         assert_eq!(told("a.py", PY, body, "noteText"), (0, 0, 1), "{body}");
     }
 }
+
+/// A list beside the arguments may say which values one field has. Those are no fields.
+#[test]
+fn a_list_of_values_beside_the_arguments_names_no_field() {
+    let source = |body: &str| {
+        format!(
+            r#"
+import Anthropic from "@anthropic-ai/sdk";
+const tools = [{{ name: "tides", description: "d", input_schema: {{ type: "object", properties: {{ mode: {{ type: "string" }} }}, required: ["mode"] }} }}];
+function pick(args, allowed, key) {{ {body} }}
+export async function turn(messages) {{
+  const answer = await new Anthropic().messages.create({{ model: "m", max_tokens: 9, messages, tools }});
+  for (const block of answer.content) if (block.type === "tool_use" && block.name === "tides") {{ look(pick(block.input, ["low", "high"], "mode")); }}
+}}
+"#
+        )
+    };
+    let extra = |body: &str| compared(&[("a.ts", &source(body))]).notes.len();
+    let value = "const value = args[key];";
+    let asked = "if (!allowed.includes(value.toLowerCase())) throw new Error(`one of ${allowed.join(\", \")}`); return value;";
+    assert_eq!(extra(&format!("{value} {asked}")), 0);
+    assert_eq!(extra(&format!("{value} return value;")), 0);
+    // Here they are the names of fields.
+    let names = "log(args[key]); return Object.fromEntries(Object.entries(args).filter(([name]) => allowed.includes(name)));";
+    assert_eq!(extra(names), 2);
+}

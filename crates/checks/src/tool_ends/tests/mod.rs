@@ -2,6 +2,7 @@
 //! must not be, and every one that is not read must say so.
 
 mod after_a_check;
+mod another_key;
 mod apps;
 mod as_written;
 mod aside;
@@ -27,6 +28,7 @@ mod deeper;
 mod described_ecma;
 mod described_python;
 mod described_twice;
+mod done_without;
 mod for_another;
 mod given;
 mod given_anew;
@@ -51,6 +53,7 @@ mod many;
 mod named_again;
 mod names_and_loops;
 mod names_in_a_list;
+mod names_tried;
 mod no_fields;
 mod one_wrapper;
 mod only_looks_like_it;
@@ -70,9 +73,12 @@ mod refused_texts;
 mod renamed;
 mod run_ecma;
 mod run_python;
+mod schema_helper;
 mod set_on_call;
 mod survived;
 mod taken_in;
+mod takes_more;
+mod text_elsewhere;
 mod through_helpers;
 mod told_and_made;
 mod told_to_use;
@@ -144,7 +150,7 @@ pub(super) fn described(ends: &ToolEnds) -> Vec<String> {
                 RunBy::CodeBeside => "its class, name set by the provider".to_string(),
                 RunBy::Itself(None) => "itself".to_string(),
                 RunBy::Itself(Some(run)) => format!("itself({})", reads(run)),
-                RunBy::NotShown => "?".to_string(),
+                RunBy::NotShown(_) => "?".to_string(),
                 RunBy::Elsewhere => "elsewhere".to_string(),
                 RunBy::Page(_) => "a page".to_string(),
             };

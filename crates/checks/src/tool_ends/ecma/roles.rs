@@ -5,7 +5,7 @@
 //! arguments are followed through names, patterns and the parameters of the repository's own
 //! functions. An expression that is not reached from such a place has no role.
 
-use std::cell::{Cell, OnceCell, Ref, RefCell};
+use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,14 +32,12 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
 use crate::tool_ends::added::{Added, By, Writes, ANY, OTHERS};
+use crate::tool_ends::memo::Memo;
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
-use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Stands for fields of several names.
 const NO_NAME: &str = "";
-/// Expressions followed into one another for one question.
-const MAX_DEPTH: usize = 40;
 
 /// Functions followed for the keys they add to an object they are given.
 const MAX_ADDING: usize = 3;
@@ -79,6 +77,56 @@ impl Role<'_> {
         matches!(self, Role::Calls | Role::Call | Role::Message | Role::Asked)
     }
 
+    /// What a place is that gets this from one side and `other` from another. Which of them is read
+    /// first says nothing.
+    fn or(self, other: Self) -> Self {
+        let of_others = |mut all: Added<_>| {
+            all.set(OTHERS, false);
+            Role::Args(all)
+        };
+        let is_field = |role: &Self| matches!(role, Role::Field(..));
+        match (self, other) {
+            (one, other) if one == other => one,
+            (Role::Args(mut all), Role::Args(more)) => {
+                all.join(more);
+                Role::Args(all)
+            }
+            (Role::Args(all), Role::Field(..)) | (Role::Field(..), Role::Args(all)) => {
+                of_others(all)
+            }
+            (one, other) if one.is_sifted() && other.is_sifted() => Role::Sifted,
+            (one, other)
+                if (one.is_sifted() && is_field(&other))
+                    || (is_field(&one) && other.is_sifted()) =>
+            {
+                of_others(Added::default())
+            }
+            // One further on may give all of the arguments.
+            (one, other) if is_field(&one) || is_field(&other) => Role::Field(NO_NAME, By::Others),
+            // What is not checked may bring any field, and what is parsed in one place is no text.
+            (one, other) if one.rank() <= other.rank() => one,
+            (_, other) => other,
+        }
+    }
+
+    /// The one that says most comes first.
+    fn rank(&self) -> usize {
+        match self {
+            Role::Args(_) => 0,
+            Role::Around(_) => 1,
+            Role::Checked(..) => 2,
+            Role::Sifted => 3,
+            Role::Result(..) => 4,
+            Role::Raw => 5,
+            Role::Call => 6,
+            Role::Calls => 7,
+            Role::Asked => 8,
+            Role::Message => 9,
+            Role::Name => 10,
+            Role::Field(..) => 11,
+        }
+    }
+
     /// The tool call or its arguments as a whole.
     pub(super) fn is_whole(&self) -> bool {
         matches!(
@@ -102,7 +150,7 @@ impl Role<'_> {
 
 pub(super) struct Roles<'p, 's> {
     program: &'p Program<'s>,
-    known: RefCell<ByPlace<Option<Role<'s>>>>,
+    known: Memo<Role<'s>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
     of_tools: RefCell<OfTools>,
@@ -115,7 +163,6 @@ pub(super) struct Roles<'p, 's> {
     held: Held<'s>,
     lists: OnceCell<Lists>,
     handlers: Handlers,
-    depth: Cell<usize>,
 }
 
 /// A place that sets keys in an object.
@@ -129,7 +176,7 @@ impl<'p, 's> Roles<'p, 's> {
     pub(super) fn new(program: &'p Program<'s>) -> Self {
         Roles {
             program,
-            known: RefCell::default(),
+            known: Memo::default(),
             handed: RefCell::default(),
             of_tools: RefCell::default(),
             writes: RefCell::default(),
@@ -138,17 +185,18 @@ impl<'p, 's> Roles<'p, 's> {
             held: Held::default(),
             lists: OnceCell::default(),
             handlers: Handlers::new(program),
-            depth: Cell::new(0),
         }
     }
 
     /// Say that parameter `index` of `function` gets `role`. True when that is new.
     pub(super) fn hand(&self, function: At, index: usize, role: Role<'s>) -> bool {
-        let is_new = self.handed.borrow().get(&(function, index)) != Some(&role);
+        let known = self.handed.borrow().get(&(function, index)).cloned();
+        let role = known.clone().map_or(role.clone(), |known| known.or(role));
+        let is_new = known.as_ref() != Some(&role);
         if is_new {
             self.handed.borrow_mut().insert((function, index), role);
             // What was worked out without it may be wrong now.
-            self.known.borrow_mut().clear();
+            self.known.clear();
         }
         is_new
     }
@@ -162,6 +210,11 @@ impl<'p, 's> Roles<'p, 's> {
     pub(super) fn tools_of(&self, call: At) -> BTreeSet<usize> {
         let of_tools = self.of_tools.borrow();
         of_tools.calls.get(&call).cloned().unwrap_or_default()
+    }
+
+    /// The objects that are made of described tools, each with the tools it may be.
+    pub(super) fn made_of_tools(&self) -> Ref<'_, HashMap<At, BTreeSet<usize>>> {
+        Ref::map(self.of_tools.borrow(), |of| &of.made)
     }
 
     pub(super) fn know_of_tools(&self, taken: OfTools) {
@@ -184,28 +237,19 @@ impl<'p, 's> Roles<'p, 's> {
             file: at.file,
             node: module.bare(at.node),
         };
-        if self.depth.get() == 0 && self.carriers.borrow().is_none() {
+        if self.known.is_idle() && self.carriers.borrow().is_none() {
             // They are looked for first: in the middle of a question some answers are missing.
             self.carriers();
         }
-        if let Some(known) = self.known.borrow().get(&at) {
-            return known.clone();
-        }
-        if self.depth.get() >= MAX_DEPTH {
-            return None;
-        }
-        // A value made from itself has no role by going round once more.
-        self.known.borrow_mut().insert(at, None);
-        self.depth.set(self.depth.get() + 1);
-        // `args.id = ...` writes it.
-        let tree = &module.tree;
-        let is_set =
-            tree.field(at.node) == "left" && tree.is(tree.parent(at.node), "assignment_expression");
-        let found = self.look(module, at);
-        let found = found.filter(|role| !is_set || !matches!(role, Role::Field(..)));
-        self.depth.set(self.depth.get() - 1);
-        self.known.borrow_mut().insert(at, found.clone());
-        found
+        self.known.ask(at, &|at| {
+            let module = self.program.module(at.file)?;
+            // `args.id = ...` writes it.
+            let tree = &module.tree;
+            let is_set = tree.field(at.node) == "left"
+                && tree.is(tree.parent(at.node), "assignment_expression");
+            let found = self.look(module, at);
+            found.filter(|role| !is_set || !matches!(role, Role::Field(..)))
+        })
     }
 
     fn look(&self, module: &Module<'s>, at: At) -> Option<Role<'s>> {

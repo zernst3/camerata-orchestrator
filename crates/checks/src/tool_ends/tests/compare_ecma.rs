@@ -437,7 +437,7 @@ fn a_description_that_may_have_more_fields_is_not_compared() {
     let found = compared(&[("src/tools.ts", &tools), ("src/loop.ts", &looped(&run))]);
     assert_eq!(
         open(&found),
-        ["get_order: the description may have more fields than the code shows, and the code reads `id` in src/loop.ts:18"]
+        ["get_order: the description lets the model give fields that it does not name, and the code reads `id` in src/loop.ts:18"]
     );
 }
 

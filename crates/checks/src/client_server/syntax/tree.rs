@@ -12,7 +12,7 @@ use tree_sitter::{Language, Node, Tree};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct NodeId(u32);
 
-const ROOT: NodeId = NodeId(0);
+pub(crate) const ROOT: NodeId = NodeId(0);
 
 #[derive(Debug, Clone, Copy)]
 struct Raw {

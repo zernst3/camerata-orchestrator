@@ -13,7 +13,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
     ) {
         let program = self.program();
         let named = named_elsewhere(program, self.flow.roles, module, at);
-        for one in named.into_iter().flatten() {
+        for one in named.into_iter().flat_map(|elsewhere| elsewhere.named) {
             let names = self.flow.names(one.by);
             if names.has(found.start.name) {
                 let is_for_it = names.listed().is_some();

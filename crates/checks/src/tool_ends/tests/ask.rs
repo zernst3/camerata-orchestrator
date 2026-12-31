@@ -316,8 +316,8 @@ fn an_object_made_in_the_table_is_the_code_of_its_tool() {
 import OpenAI from "openai";
 const client = new OpenAI();
 class GetOrder { run(args) { return load(args.code); } }
-const p = (properties) => ({ type: "object", properties, required: Object.keys(properties) });
-const tools = [{ type: "function", name: "get_order", parameters: p({ id: { type: "string" } }) }];
+import { strict } from "schemas";
+const tools = [{ type: "function", name: "get_order", parameters: strict({ id: { type: "string" } }) }];
 const byName = { get_order: new GetOrder() };
 export async function answer(input) {
   const reply = await client.responses.create({ model: "m", input, tools });

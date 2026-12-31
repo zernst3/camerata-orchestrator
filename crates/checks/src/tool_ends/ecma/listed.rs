@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::objects::{constant, members, object};
 use super::roles::parameter_name;
-use crate::client_server::syntax::module::Module;
+use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 
@@ -86,13 +86,63 @@ pub(super) fn beside(program: &Program<'_>, whole: At) -> Vec<String> {
         // `trimAndRemoveSpaces` leaves no name out.
         let name = callee.rsplit('.').next()?;
         let takes = !leaves_out.iter().any(|word| name.starts_with(word));
-        let mut others = module.arguments(call).into_iter().filter(|_| takes);
-        others.find_map(|node| {
+        let function = program.callee(At {
+            node: call,
+            ..whole
+        });
+        let others = module.arguments(call).into_iter().enumerate();
+        let mut others = others.filter(|(index, _)| {
+            takes && !function.is_some_and(|function| are_values(program, function, *index))
+        });
+        others.find_map(|(_, node)| {
             let is_list = node != whole.node && tree.is(module.bare(node), "array");
             is_list.then(|| names(program, At { node, ..whole }))?
         })
     };
     found().unwrap_or_default()
+}
+
+/// Whether the function only asks whether a value stands in the list it gets as parameter `index`:
+/// `const mode = text(args, key); if (!allowed.includes(mode)) throw ..`. Those are no names.
+fn are_values(program: &Program<'_>, function: At, index: usize) -> bool {
+    let found = || {
+        let module = program.module(function.file)?;
+        let tree = &module.tree;
+        let (_, name) = parameter_name(module, function.node, index)?;
+        let name = Some(name).filter(|name| tree.is(*name, "identifier"))?;
+        let mut places = module.places_of((function.node, tree.text(name))).iter();
+        let is_of_values = |place: &NodeId| {
+            let member = tree.parent(*place);
+            let call = tree.parent(member);
+            let method = tree.child(member, "property").map(|p| tree.text(p));
+            match method.filter(|_| tree.field(member) == "function") {
+                Some("join") => true,
+                Some("includes" | "has") => module
+                    .arguments(call)
+                    .first()
+                    .is_some_and(|asked| is_a_value(module, *asked)),
+                _ => false,
+            }
+        };
+        Some(places.all(|place| *place == name || is_of_values(place)))
+    };
+    found().unwrap_or(false)
+}
+
+/// `mode` and `mode.toUpperCase()` for `const mode = ..`. A key of a loop or of a callback is none.
+fn is_a_value(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut node = module.bare(node);
+    while tree.is(node, "call_expression") {
+        let callee = tree.child(node, "function");
+        match callee.and_then(|callee| tree.child(callee, "object")) {
+            Some(on) => node = module.bare(on),
+            None => return true,
+        }
+    }
+    let key = module.key_of(tree.text(node), node);
+    let binding = key.and_then(|key| module.binding_at(key));
+    matches!(binding, Some(Binding::Value(_))) || tree.is(node, "subscript_expression")
 }
 
 /// The names that the code picks from the object at `whole`, when it goes through all of it there

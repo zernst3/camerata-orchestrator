@@ -11,6 +11,7 @@ use super::about;
 use super::makers::{self, Schema};
 use super::named::named;
 use super::objects::{constant, either, members, object, pattern_of_rest, Members};
+use super::schema_helper;
 use super::shapes;
 use crate::tool_ends::parts::SCHEMAS;
 
@@ -89,6 +90,9 @@ fn fields_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFiel
             }
             if let Some(fields) = shapes::fields(program, code, left) {
                 return Some(fields);
+            }
+            if let Some(parts) = schema_helper::filled(program, code) {
+                return Some(json_of(program, parts));
             }
             // `schemaFor(model)`: one of those it gives back.
             let returns = program.returns(program.callee(code)?);
@@ -209,6 +213,7 @@ pub(super) fn one_of(
             None => one,
             Some(mut known) => {
                 known.whole &= one.whole;
+                known.takes_more |= one.takes_more;
                 for (key, needed) in &mut known.needed {
                     *needed &= one.needed.get(key) == Some(&true);
                 }
@@ -387,7 +392,11 @@ pub(super) fn is_schema(program: &Program<'_>, at: At) -> bool {
 }
 
 pub(super) fn json(program: &Program<'_>, schema: At) -> DescribedFields {
-    let parts = members(program, schema);
+    json_of(program, members(program, schema))
+}
+
+/// The same for the members of one.
+pub(super) fn json_of(program: &Program<'_>, parts: Members<'_>) -> DescribedFields {
     let mut fields = DescribedFields {
         whole: parts.whole
             && parts.list.iter().all(|(key, at)| {
@@ -396,7 +405,19 @@ pub(super) fn json(program: &Program<'_>, schema: At) -> DescribedFields {
             }),
         ..DescribedFields::none()
     };
+    let needs_all = parts.get("required").is_some_and(|list| {
+        let of = schema_helper::keys_of(program, list).unwrap_or(list);
+        let of = object(program, of);
+        of.is_some() && of == parts.get("properties").and_then(|at| object(program, at))
+    });
     let needed = match parts.get("required") {
+        Some(_) if needs_all => parts
+            .get("properties")
+            .and_then(|at| named(program, at))
+            .map(|named| {
+                let names = named.list.iter().map(|(key, _)| (*key).to_string());
+                names.collect()
+            }),
         Some(list) => about::texts(program, list),
         None => parts.whole.then(BTreeSet::new),
     };
@@ -427,10 +448,15 @@ pub(super) fn json(program: &Program<'_>, schema: At) -> DescribedFields {
         about.for_each(|about| about.may_miss = false);
     }
     if let Some(more) = parts.get("additionalProperties") {
-        fields.whole &= program.text(more) == "false";
+        fields.takes_more = program.text(more) == "true";
+        fields.whole &= matches!(program.text(more), "false" | "true");
     }
     if let Some(required) = parts.get("required") {
-        for name in texts(program, required) {
+        let needed = match needs_all {
+            true => needed.into_iter().flatten().collect(),
+            false => texts(program, required),
+        };
+        for name in needed {
             fields.needed.insert(name, true);
         }
     }

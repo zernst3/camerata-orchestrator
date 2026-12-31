@@ -155,11 +155,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
         for node in tree.subtree(tree.root()) {
             let at = At { file, node };
             match tree.kind(node) {
-                "identifier"
-                | "shorthand_property_identifier"
-                | "member_expression"
-                | "subscript_expression"
-                | "object" => {}
+                "identifier" | "shorthand_property_identifier" | "member_expression" | "object" => {
+                }
+                "subscript_expression" => self.lost_names(module, at, found),
                 "call_expression" => self.rest_call(module, at, found),
                 _ => continue,
             }
@@ -210,6 +208,24 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     What::Whole => self.takes(module, at),
                     _ => BTreeSet::new(),
                 },
+            });
+        }
+    }
+
+    /// `text(args, KEYS[id])`, where `text` reads `args[key]`: the tools that go through this call
+    /// may have any field read.
+    fn lost_names(&self, module: &Module<'s>, subscript: At, found: &mut Vec<Use>) {
+        let elsewhere = named_elsewhere(self.program(), self.flow.roles, module, subscript);
+        for call in elsewhere.into_iter().flat_map(|elsewhere| elsewhere.lost) {
+            found.push(Use {
+                at: call,
+                reason: KEYS_READ.to_string(),
+                names: self.flow.names(call),
+                owner: self.flow.owner(call),
+                hides_fields: true,
+                spares_own: false,
+                of_call: false,
+                takes: BTreeSet::new(),
             });
         }
     }

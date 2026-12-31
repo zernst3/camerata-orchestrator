@@ -18,9 +18,9 @@ use super::form::{
     Unsure,
 };
 use super::reasons::{
-    ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_HAVE_MORE, MAY_HOLD_CODE,
-    NAME_LOOKED_UP, NOTHING_SEEN, NO_ANSWER, OF_OTHERS, RENAMED, REQUIRED_SET, SET_AT_TIMES,
-    TOOLS_NOT_SHOWN, TWO_DESCRIPTIONS,
+    ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_GIVE_MORE, MAY_HAVE_MORE,
+    MAY_HOLD_CODE, NAME_LOOKED_UP, NOTHING_SEEN, NO_ANSWER, OF_OTHERS, RENAMED, REQUIRED_SET,
+    SET_AT_TIMES, TOOLS_NOT_SHOWN, TWO_DESCRIPTIONS,
 };
 use super::renames::rules::{Renaming, Rule};
 use super::services::Services;
@@ -274,7 +274,16 @@ impl<'a> Comparison<'a> {
             }
             RunBy::Itself(Some(run)) => self.fields(tool, &[run]),
             RunBy::CodeBeside => self.found.agree += 1,
-            RunBy::NotShown if self.runs_by_name(tool).next().is_some() => {
+            // Whoever is asked for by the name is this same code.
+            RunBy::NotShown(Some(held))
+                if held.is_called
+                    && self
+                        .runs_by_name(tool)
+                        .all(|run| run.reads == held.run.reads) =>
+            {
+                self.fields(tool, &[&held.run]);
+            }
+            RunBy::NotShown(_) if self.runs_by_name(tool).next().is_some() => {
                 // Code elsewhere asks for the name. A function of the object may still have made
                 // other arguments of them, so only what is the same is certain.
                 let runs: Vec<&Run> = self.runs_by_name(tool).collect();
@@ -287,7 +296,13 @@ impl<'a> Comparison<'a> {
                     self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
                 }
             }
-            RunBy::NotShown => {
+            RunBy::NotShown(held) => {
+                if held
+                    .as_ref()
+                    .is_some_and(|held| self.is_the_same(tool, &held.run))
+                {
+                    return;
+                }
                 self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
             }
             RunBy::Page(Answer::ByName(_)) => self.found.agree += 1,
@@ -314,6 +329,21 @@ impl<'a> Comparison<'a> {
             }
             RunBy::Itself(None) | RunBy::Elsewhere => {}
         }
+    }
+
+    /// Whether `run` reads all that `tool` is described with and nothing else. It may be other
+    /// code, so nothing else is said about it.
+    fn is_the_same(&mut self, tool: &'a Described, run: &'a Run) -> bool {
+        let before = std::mem::take(&mut self.found);
+        self.fields(tool, &[run]);
+        let found = std::mem::replace(&mut self.found, before);
+        let only = Compared {
+            agree: 1,
+            ..Compared::default()
+        };
+        let is_same = found == only;
+        self.found.agree += usize::from(is_same);
+        is_same
     }
 
     /// The code of the tool that is registered under this name, when the calls of `tool` go to the

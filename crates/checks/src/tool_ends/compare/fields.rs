@@ -32,6 +32,12 @@ impl<'a> Comparison<'a> {
         }
         let change = same_name.iter().find_map(|d| d.changed.as_ref());
         let is_whole = |d: &&Described| d.fields.whole;
+        let takes_more = same_name.iter().any(|d| d.fields.takes_more);
+        // One that the model must give and nobody reads is the same field all the same.
+        let is_wanted = |name: &str| {
+            let mut described = same_name.iter();
+            described.all(|d| d.fields.needed.get(name) == Some(&true))
+        };
         // Code on the way that writes the name of a field may have put it in or taken it out.
         let places: BTreeMap<&str, Place> = change
             .into_iter()
@@ -86,7 +92,12 @@ impl<'a> Comparison<'a> {
         // A field that the description may have anyway says nothing about new names.
         let more_at = renamed.as_ref().filter(|_| same_name.iter().all(is_whole));
         let more_at = more_at.or(change.map(|change| &change.unsure));
-        let more = more_at.map_or_else(|| MAY_HAVE_MORE.to_string(), said);
+        let is_open = same_name.iter().all(is_whole) && more_at.is_none();
+        let more = if is_open {
+            MAY_GIVE_MORE.to_string()
+        } else {
+            more_at.map_or_else(|| MAY_HAVE_MORE.to_string(), said)
+        };
         let more_at = more_at.map_or_else(|| stuck(tool, MAY_HAVE_MORE), Clone::clone);
         let mut is_silent = true;
         let mut hidden: Vec<String> = Vec::new();
@@ -101,6 +112,16 @@ impl<'a> Comparison<'a> {
                 let has = |d: &&&Described| d.fields.needed.contains_key(field);
                 let with = same_name.iter().filter(has).count();
                 if with == same_name.len() || !told.insert(field) {
+                    continue;
+                }
+                // The code tries some names one after the other. One of them is enough, and where
+                // the description has none the first stands for all.
+                let mut others = read.any_of.iter().filter(|name| *name != field);
+                let is_enough = others.any(|name| {
+                    let mut described = same_name.iter();
+                    described.any(|d| d.fields.needed.contains_key(name))
+                });
+                if is_enough || read.any_of.first().is_some_and(|first| first != field) {
                     continue;
                 }
                 let place = spot(&read.place);
@@ -147,7 +168,9 @@ impl<'a> Comparison<'a> {
                 let reason = if with > 0 {
                     let reason = format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}");
                     Some((reason, here(TWO_DESCRIPTIONS)))
-                } else if !same_name.iter().all(is_whole) || may_be_added(field, described_instead)
+                } else if !same_name.iter().all(is_whole)
+                    || (takes_more && !described_instead.is_some_and(is_wanted))
+                    || may_be_added(field, described_instead)
                 {
                     hidden.push(format!("`{field}` in {place}"));
                     continue;

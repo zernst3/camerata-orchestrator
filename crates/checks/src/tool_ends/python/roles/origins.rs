@@ -239,7 +239,7 @@ impl<'p, 's> Roles<'p, 's> {
             return known.clone();
         }
         let found = self.param_of(function, index, name);
-        if self.depth.get() == 1 {
+        if self.known.is_sure() {
             let mut params = self.params.borrow_mut();
             params.insert((function, index), found.clone());
         }

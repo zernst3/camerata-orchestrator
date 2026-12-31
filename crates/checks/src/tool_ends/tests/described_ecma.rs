@@ -77,7 +77,8 @@ const tools = [
     assert_eq!(
         found,
         [
-            "a(x?, ...) by code",
+            // It says so itself: that is a whole description.
+            "a(x?) by code",
             "b(x?, ...) by code",
             "c(x?, ...) by code",
             "d(...) by code",

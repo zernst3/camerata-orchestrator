@@ -28,6 +28,7 @@ mod fits;
 pub mod form;
 mod inside;
 mod kept;
+mod memo;
 mod mentions;
 mod names;
 mod order;

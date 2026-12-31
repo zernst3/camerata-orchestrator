@@ -92,10 +92,10 @@ fn it_reads_the_field_that_the_call_names() {
     assert_eq!(of("file"), (1, 1, 0, 0));
 }
 
-/// A key the call makes itself may be any, so nothing is said for certain.
+/// A key the call makes itself may be any, so nothing is said for certain of that tool.
 #[test]
 fn a_key_that_is_not_shown_stays_open() {
     let inner = "const text = (key) => String(args[key].trim());";
     let (_, sure, _, open) = counts("a.ts", TS, [inner, "text(keyOf(name))", "text(\"query\")"]);
-    assert_eq!((sure, open), (0, 2));
+    assert_eq!((sure, open), (0, 1));
 }

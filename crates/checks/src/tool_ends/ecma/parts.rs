@@ -3,7 +3,6 @@
 mod around;
 mod used;
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::held::Held;
@@ -14,12 +13,13 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::form::{Described, Unsure};
+use crate::tool_ends::memo::Memo;
 use crate::tool_ends::parts::{open, Level, Named, Opens, Part, SCHEMAS, TOOLS};
 use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::reasons::CHANGED;
 
-/// Expressions followed into one another.
-const MAX_DEPTH: usize = 40;
+/// Steps from a name up to the pattern it stands in.
+const MAX_STEPS: usize = 40;
 
 /// What the language does with a list, and what it gives the function it is handed.
 const READS_LIST: &[&str] = &[
@@ -58,6 +58,8 @@ pub(super) struct OfTools {
     pub(super) schemas: HashSet<At>,
     /// `tool.confirm(args)`, beside the call that runs it, with the tools it may be.
     pub(super) calls: HashMap<At, BTreeSet<usize>>,
+    /// Objects made of one: `{ name: tool.name, execute: (input) => tool.fetch(input) }`.
+    pub(super) made: HashMap<At, BTreeSet<usize>>,
 }
 
 struct Parts<'p, 's> {
@@ -66,38 +68,38 @@ struct Parts<'p, 's> {
     answers: &'p HashSet<At>,
     /// The descriptions, and the objects they are made of.
     written: ByPlace<Part>,
-    known: RefCell<ByPlace<Option<Part>>>,
+    known: Memo<Part>,
     /// Functions that a list is handed to: `tools.map(convert)`.
     callbacks: HashMap<At, Part>,
     held: &'p Held<'s>,
     /// What the change that is looked at names.
     named: Named,
-    depth: Cell<usize>,
 }
 
 /// Leave the tools open whose description is changed later, or goes where it is not followed.
-/// `written` says where each of them stands, and `own` which hold their code. `keys`:
+/// `written` says where each of them stands, `own` which hold their code and `maybe` which may.
+/// `keys`:
 /// where these hold more functions. Gives back the objects that are made of one, and what the code
 /// takes out of one.
 pub(super) fn read<'s>(
     program: &Program<'s>,
     (handlers, held): (&Handlers, &Held<'s>),
-    (written, own, keys): (&HashMap<At, usize>, &HashSet<usize>, &BTreeSet<&str>),
+    (written, [own, maybe], keys): (&HashMap<At, usize>, [&HashSet<usize>; 2], &BTreeSet<&str>),
     described: &mut [Described],
 ) -> (Vec<At>, OfTools) {
     if written.is_empty() {
         return Default::default();
     }
     let mut copies = Vec::new();
+    let mut made = HashMap::new();
     let mut parts = Parts {
         program,
         answers: &handlers.answers,
         written: ByPlace::default(),
-        known: RefCell::default(),
+        known: Memo::default(),
         callbacks: HashMap::new(),
         held,
         named: Named::default(),
-        depth: Cell::new(0),
     };
     // Always in one order: what is found first can decide what is said.
     let mut written: Vec<_> = written.iter().collect();
@@ -121,6 +123,7 @@ pub(super) fn read<'s>(
             };
             if part.level == Level::Tool && module.tree.is(node, "object") {
                 copies.push(at);
+                made.insert(at, part.tools.iter().copied().collect());
             }
             parts.named.give(described, None);
             if let Some((opens, reason)) = parts.used(module, at, &part) {
@@ -140,8 +143,9 @@ pub(super) fn read<'s>(
         }
     }
     let of_tools = OfTools {
+        made,
         schemas: parts.schemas_taken(),
-        calls: parts.called_on_a_tool(keys, own),
+        calls: parts.called_on_a_tool(keys, &own.union(maybe).copied().collect()),
     };
     (copies, of_tools)
 }
@@ -196,7 +200,7 @@ impl<'s> Parts<'_, 's> {
             }
         }
         self.callbacks = found;
-        self.known.borrow_mut().clear();
+        self.known.clear();
     }
 
     /// The part of a description that the expression at `at` is.
@@ -209,19 +213,8 @@ impl<'s> Parts<'_, 's> {
         if let Some(part) = self.written.get(&at) {
             return Some(part.clone());
         }
-        if let Some(known) = self.known.borrow().get(&at) {
-            return known.clone();
-        }
-        if self.depth.get() >= MAX_DEPTH {
-            return None;
-        }
-        // A value made from itself is nothing more by going round once more.
-        self.known.borrow_mut().insert(at, None);
-        self.depth.set(self.depth.get() + 1);
-        let found = self.look(module, at);
-        self.depth.set(self.depth.get() - 1);
-        self.known.borrow_mut().insert(at, found.clone());
-        found
+        self.known
+            .ask(at, &|at| self.look(self.program.module(at.file)?, at))
     }
 
     fn look(&self, module: &Module<'s>, at: At) -> Option<Part> {
@@ -580,7 +573,7 @@ fn path_to<'s>(module: &Module<'s>, pattern: NodeId, name: &str) -> Vec<&'s str>
     if tree.is(node, "shorthand_property_identifier_pattern") {
         path.push(tree.text(node));
     }
-    for _ in 0..MAX_DEPTH {
+    for _ in 0..MAX_STEPS {
         if node == pattern {
             break;
         }

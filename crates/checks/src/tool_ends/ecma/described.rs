@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::another_key;
 use super::class_tool::{describes_itself, of_class};
 use super::halves::Halves;
 use super::makers::{self, Code, Made, Schema};
@@ -57,6 +58,8 @@ struct Reader<'p, 's> {
     sets: &'p Sets<'p, 's>,
     ends: ToolEnds,
     own: Vec<Own<'s>>,
+    /// Functions of tools that show no code, under keys that do not say it.
+    maybe: Vec<Own<'s>>,
     /// The files a server of the protocol takes its tools from.
     of_servers: HashSet<FileId>,
     /// Where the names of tools stand that are written under a name of their own.
@@ -79,8 +82,9 @@ pub(super) struct Given {
     pub(super) only: Option<String>,
 }
 
-/// Both ends, the tools that hold their code, those a page answers, and what a model is given.
-type Read<'s> = (ToolEnds, Vec<Own<'s>>, Vec<(usize, At)>, Vec<Given>);
+/// Both ends, the tools that hold their code and those that may, those a page answers, and what a
+/// model is given.
+type Read<'s> = (ToolEnds, [Vec<Own<'s>>; 2], Vec<(usize, At)>, Vec<Given>);
 
 /// The tools and the lists. What the code beside a description reads is filled in later.
 pub(super) fn read<'s>(
@@ -94,6 +98,7 @@ pub(super) fn read<'s>(
         of_servers: roles.handlers().reach(program),
         ends: ToolEnds::default(),
         own: Vec::new(),
+        maybe: Vec::new(),
         named_at: HashMap::new(),
         known: HashMap::new(),
         made: HashSet::new(),
@@ -146,10 +151,13 @@ pub(super) fn read<'s>(
     let own = reader.own.iter().filter(|own| !own.by_library);
     let own: HashSet<usize> = own.map(|own| own.tool).collect();
     written.retain(|at, tool| own.contains(tool) || !reader.made.contains(at));
+    let maybe: HashSet<usize> = reader.maybe.iter().map(|one| one.tool).collect();
+    let mut keys = second::keys(program, &reader.own);
+    keys.extend(reader.maybe.iter().map(|one| one.key));
     let (copies, taken) = parts::read(
         program,
         (roles.handlers(), roles.held()),
-        (&written, &own, &second::keys(program, &reader.own)),
+        (&written, [&own, &maybe], &keys),
         &mut reader.ends.described,
     );
     roles.know_of_tools(taken);
@@ -162,7 +170,7 @@ pub(super) fn read<'s>(
         only: reader.only(*at),
     });
     let given = given.collect();
-    (reader.ends, reader.own, reader.pages, given)
+    (reader.ends, [reader.own, reader.maybe], reader.pages, given)
 }
 
 fn is_tools(module: &Module<'_>, key: NodeId) -> bool {
@@ -434,7 +442,16 @@ impl<'s> Reader<'_, 's> {
                 });
                 RunBy::Itself(None)
             }
-            None if self.may_hold_code(parts, outer) => RunBy::NotShown,
+            None if self.may_hold_code(parts, outer) => {
+                let tool = self.ends.described.len();
+                self.maybe.extend(another_key::functions(
+                    self.program,
+                    (tool, code),
+                    parts,
+                    outer,
+                ));
+                RunBy::NotShown(None)
+            }
             None => RunBy::Code,
         };
         self.add(code, name, fields, by)
@@ -496,7 +513,7 @@ impl<'s> Reader<'_, 's> {
         } else if parts.whole {
             RunBy::Code
         } else {
-            RunBy::NotShown
+            RunBy::NotShown(None)
         };
         self.add(code, name, fields, by)
     }
@@ -563,7 +580,7 @@ impl<'s> Reader<'_, 's> {
                 self.pages.push((self.ends.described.len(), code));
                 RunBy::Page(Answer::NotSeen)
             }
-            Code::NotShown => RunBy::NotShown,
+            Code::NotShown => RunBy::NotShown(None),
         };
         self.made.insert(code);
         self.add(code, name, fields, by);

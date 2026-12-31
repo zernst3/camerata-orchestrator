@@ -410,8 +410,7 @@ fn tell(ends: &mut ToolEnds, question: &Question, answer: &Answer, name: &str) {
     let told = answer.told.iter().map(|f| (f.name.clone(), f.needed));
     let fields = DescribedFields {
         needed: told.collect(),
-        about: BTreeMap::new(),
-        whole: true,
+        ..DescribedFields::none()
     };
     let mut known = false;
     for tool in ends.described.iter_mut().filter(|d| d.name == answer.tool) {
@@ -437,7 +436,7 @@ fn tell(ends: &mut ToolEnds, question: &Question, answer: &Answer, name: &str) {
 /// Put the code that runs a tool in place of what the readers had for it.
 fn put(ends: &mut ToolEnds, called: Line, run: Run) {
     for tool in ends.described.iter_mut().filter(|d| d.name == run.name) {
-        if matches!(tool.by, RunBy::NotShown | RunBy::Itself(_)) {
+        if matches!(tool.by, RunBy::NotShown(_) | RunBy::Itself(_)) {
             tool.by = RunBy::Itself(Some(Box::new(run.clone())));
         }
     }

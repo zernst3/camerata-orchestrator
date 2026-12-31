@@ -32,6 +32,7 @@
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
 mod about;
+mod another_key;
 mod answers;
 mod aside;
 mod asked;
@@ -54,6 +55,7 @@ mod insists;
 mod keys;
 mod libraries;
 mod listed;
+mod lists_given;
 mod makers;
 mod mended;
 mod missing;
@@ -71,6 +73,7 @@ mod refusals;
 mod refused;
 mod roles;
 mod schema;
+mod schema_helper;
 mod second;
 mod set_on_call;
 mod sets;
@@ -114,7 +117,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !is_left_out(path));
     let roles = Roles::new(&program);
     let sets = Sets::new(&program);
-    let (mut ends, own, pages, given) = described::read(&program, &sets, &roles);
+    let (mut ends, [own, maybe], pages, given) = described::read(&program, &sets, &roles);
     // What takes nothing away from the code is no gap.
     let gaps = unread.into_iter().filter(|(path, _)| {
         let module = program.file_at(path).and_then(|file| program.module(file));
@@ -125,7 +128,13 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
         .iter()
         .filter_map(|(p, _)| program.file_at(p))
         .collect();
-    dispatch::read(&program, &roles, (&own, &given), &damaged, &mut ends);
+    dispatch::read(
+        &program,
+        &roles,
+        ([own, maybe], &given),
+        &damaged,
+        &mut ends,
+    );
     libraries::read(&program, &sets, roles.handlers(), &mut ends);
     asked::read(&program, &sets, &pages, &mut ends);
     ends.unread

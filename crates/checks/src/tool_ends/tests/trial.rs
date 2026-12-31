@@ -272,7 +272,7 @@ fn counts(apps: &[App], of: fn(&App) -> Compared) -> Vec<[usize; 4]> {
 /// Before the answers, for each set of apps.
 const BEFORE: [&[[usize; 4]]; 4] = [
     &[
-        [0, 27, 15, 35],
+        [0, 26, 16, 33],
         [20, 16, 0, 45],
         [0, 3, 14, 6],
         [14, 3, 0, 17],
@@ -319,7 +319,7 @@ fn few_lines_and_questions_are_left_for_each_app() {
     for (n, round) in ROUNDS.into_iter().enumerate() {
         let apps = tried(round);
         let (set, questions) = match n {
-            0..3 => (0, 62),
+            0..3 => (0, 61),
             3..7 => (1, 25),
             7..9 => (2, 24),
             _ => (3, 5),

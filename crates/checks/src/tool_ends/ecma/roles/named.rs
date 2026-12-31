@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Parameters of one function that are looked at.
+const MAX_PARAMETERS: usize = 40;
+
 impl<'p, 's> Roles<'p, 's> {
     pub(super) fn name(&self, module: &Module<'s>, at: At) -> Option<Role<'s>> {
         let tree = &module.tree;
@@ -166,7 +169,7 @@ impl<'p, 's> Roles<'p, 's> {
             return part(&self.of_pattern(module, around)?, plain_key(key));
         }
         let function = module.function_of(pattern.node)?;
-        let index = (0..MAX_DEPTH).find(|index| {
+        let index = (0..MAX_PARAMETERS).find(|index| {
             let own = parameter_name(module, function, *index);
             own.is_some_and(|(_, own)| own == pattern.node)
         })?;

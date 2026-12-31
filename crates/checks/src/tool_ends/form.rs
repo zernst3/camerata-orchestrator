@@ -16,8 +16,10 @@ pub struct DescribedFields {
     pub needed: BTreeMap<String, bool>,
     /// What is said about their values, where the code shows it.
     pub about: BTreeMap<String, About>,
-    /// False when the description may name more fields than the code shows, or allows more.
+    /// False when the description may name more fields than the code shows.
     pub whole: bool,
+    /// It says that the model may give fields it does not name: `additionalProperties: true`.
+    pub takes_more: bool,
 }
 
 impl DescribedFields {
@@ -27,12 +29,14 @@ impl DescribedFields {
             needed: BTreeMap::new(),
             about: BTreeMap::new(),
             whole: true,
+            takes_more: false,
         }
     }
 
     /// Put the fields of another description in. Its own word about a field counts.
     pub(crate) fn add(&mut self, other: DescribedFields) {
         self.whole &= other.whole;
+        self.takes_more |= other.takes_more;
         for key in other.needed.keys() {
             self.about.remove(key);
         }
@@ -189,8 +193,9 @@ pub enum RunBy {
     /// The object that describes it holds its code too, so the name cannot differ. With the
     /// fields that code reads, unless a library derives both from one declaration.
     Itself(Option<Box<Run>>),
-    /// The object may hold its code or not: it is not shown.
-    NotShown,
+    /// The object may hold its code or not: it is not shown. With what one of its functions reads
+    /// that may be this code.
+    NotShown(Option<Box<Held>>),
     /// Code elsewhere, for a tool whose name and fields the provider sets. Only whether code runs
     /// it can be compared.
     CodeForProvider,
@@ -200,6 +205,14 @@ pub enum RunBy {
     Elsewhere,
     /// It holds no code, so whoever gets the call answers it: a page, as a rule.
     Page(Answer),
+}
+
+/// A function in the object of a tool, under a key that does not say that it runs the tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub run: Run,
+    /// Code calls it on the tool, with the arguments of a call.
+    pub is_called: bool,
 }
 
 /// Who answers the call of a tool that no code runs.
@@ -303,6 +316,8 @@ pub struct Read {
     pub place: Place,
     /// It is read only where the field of this name is missing: `args.id ?? args.code`.
     pub instead_of: Option<String>,
+    /// The code tries these names one after the other, this field among them.
+    pub any_of: Vec<String>,
     /// The code can do without it and goes on with nothing in its place: `args.get("id")`.
     pub leaves_nothing: bool,
     /// Some code asks whether it is there.
@@ -317,6 +332,7 @@ impl Read {
             need,
             place,
             instead_of: None,
+            any_of: Vec::new(),
             leaves_nothing: false,
             is_asked: false,
             is_parameter: false,

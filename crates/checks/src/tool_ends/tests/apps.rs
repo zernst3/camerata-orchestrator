@@ -88,7 +88,7 @@ fn what_is_said_about_the_apps_is_counted() {
         said
     };
     // Certain, for a person to decide, "can't tell" or "not read", nothing.
-    assert_eq!(count(apps(CORRECT)), [0, 0, 27, 15]);
+    assert_eq!(count(apps(CORRECT)), [0, 0, 26, 16]);
     assert_eq!(count(apps(FAULT)), [20, 2, 14, 0]);
     assert_eq!(count(ordinary("GOOD")), [0, 0, 3, 14]);
     assert_eq!(count(ordinary("BAD")), [14, 0, 3, 0]);

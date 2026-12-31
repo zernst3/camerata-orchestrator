@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::another_key;
 use super::beside;
 use super::by_names;
 use super::described::{Given, Own};
@@ -27,7 +28,7 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::added::Added;
-use crate::tool_ends::form::{fields_of, Dispatch, Loose, RunBy, ToolEnds, Unsure, With};
+use crate::tool_ends::form::{fields_of, Dispatch, Held, Loose, RunBy, ToolEnds, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
 
@@ -68,10 +69,18 @@ struct Picked {
 pub(super) fn read<'s>(
     program: &Program<'s>,
     roles: &Roles<'_, 's>,
-    (own, given): (&[Own<'s>], &[Given]),
+    ([own, maybe], given): ([Vec<Own<'s>>; 2], &[Given]),
     damaged: &HashSet<FileId>,
     ends: &mut ToolEnds,
 ) {
+    let around = another_key::around(program, roles, &maybe);
+    let chosen = another_key::chosen(program, roles, maybe, &ends.described);
+    let unsure_of: HashMap<usize, bool> = chosen.iter().map(|(one, is)| (one.tool, *is)).collect();
+    let own: Vec<Own<'s>> = own
+        .into_iter()
+        .chain(chosen.into_iter().map(|(one, _)| one))
+        .collect();
+    let own = own.as_slice();
     let names: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
     let by_names = by_names::hand(program, roles, &names);
     let flow = Flow::new(program, roles);
@@ -127,8 +136,15 @@ pub(super) fn read<'s>(
         if let Some(code) = code_beside(program, one.at) {
             flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
             called.push(code.file);
+            // A text has no fields: code that reads those of the description gets an object.
+            let reads = own::gets_arguments(program, code, &tool.fields);
             for (_, index, role) in &given {
-                roles.hand(code, *index, role.clone());
+                let is_object = *role == Role::Raw && reads == Some((*index, None));
+                let role = match is_object {
+                    true => Role::Args(Added::default()),
+                    false => role.clone(),
+                };
+                roles.hand(code, *index, role);
             }
         }
         let calls = given.into_iter().map(|(call, ..)| call);
@@ -146,6 +162,7 @@ pub(super) fn read<'s>(
         .chain(roles.handlers().files())
         .chain(by_names)
         .chain(called)
+        .chain(around)
         .collect();
     let mut files = uses::files(program, roles, &own_files);
     let mut picked = Picked::default();
@@ -178,7 +195,11 @@ pub(super) fn read<'s>(
         .iter()
         .map(|p| (p.place, flow.owner(p.place)))
         .collect();
-    let own_keys: BTreeSet<String> = own.iter().map(|one| one.key.to_string()).collect();
+    // A function that only may be the code of its tool says nothing about its key.
+    let sure = own
+        .iter()
+        .filter(|one| unsure_of.get(&one.tool) != Some(&false));
+    let own_keys: BTreeSet<String> = sure.map(|one| one.key.to_string()).collect();
     let uses = Uses {
         flow: &flow,
         known: Known {
@@ -287,7 +308,13 @@ pub(super) fn read<'s>(
         if let Some(second) = seconds.get(&one.tool) {
             second::read(&runner, (one, second), ends, &mut run);
         }
-        ends.described[one.tool].by = RunBy::Itself(Some(Box::new(run)));
+        ends.described[one.tool].by = match unsure_of.get(&one.tool) {
+            None => RunBy::Itself(Some(Box::new(run))),
+            Some(is_called) => RunBy::NotShown(Some(Box::new(Held {
+                run,
+                is_called: *is_called,
+            }))),
+        };
     }
 }
 
