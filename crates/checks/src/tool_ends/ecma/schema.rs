@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::tool_ends::form::DescribedFields;
 use crate::tool_ends::words::gives_by_name;
@@ -17,7 +18,7 @@ use crate::tool_ends::parts::SCHEMAS;
 pub(super) const MAX_CHAIN: usize = 16;
 
 /// Methods of a zod object that leave its fields as they are.
-const KEEPS_FIELDS: &[&str] = &[
+pub(super) const KEEPS_FIELDS: &[&str] = &[
     "strict", "strip", "describe", "readonly", "brand", "meta", "register", "openapi",
 ];
 
@@ -282,8 +283,48 @@ pub(super) fn preprocessed(program: &Program<'_>, call: At) -> Option<At> {
     Some(At { node, ..call })
 }
 
+/// `counted(name, schema)`, a function of the repository that gives back
+/// `{ "~standard": { ...schema["~standard"], validate } }`: the same schema, which says who failed.
+fn standard_around(program: &Program<'_>, call: At) -> Option<At> {
+    const STANDARD: &str = "~standard";
+    let function = program.callee(call)?;
+    let returned = program.returns(function);
+    let [only] = returned.as_slice() else {
+        return None;
+    };
+    let around = members(program, object(program, *only)?).get(STANDARD)?;
+    let module = program.module(function.file)?;
+    let tree = &module.tree;
+    let around = object(program, around).filter(|around| around.file == function.file)?;
+    // What is kept of the schema stands in the object, and it still checks.
+    tree.children(around.node)
+        .find(|part| tree.is(*part, "spread_element"))?;
+    let body = tree.child(function.node, "body")?;
+    tree.text(body).contains(".validate(").then_some(())?;
+    let mut schemas = tree.subtree(body).filter_map(|node| {
+        let is_it = tree.is(node, "subscript_expression")
+            && plain_key(tree.text(tree.child(node, "index")?)) == STANDARD;
+        let on = tree.child(node, "object").filter(|_| is_it)?;
+        match program.value(At {
+            node: on,
+            ..function
+        }) {
+            Value::Param(file, param) if param.path.is_empty() => {
+                (file == function.file && param.function == function.node).then_some(param.index)
+            }
+            _ => None,
+        }
+    });
+    let index = schemas.next()?;
+    let arguments = program.module(call.file)?.arguments(call.node);
+    let node = *arguments
+        .get(index)
+        .filter(|_| schemas.all(|i| i == index))?;
+    Some(At { node, ..call })
+}
+
 /// Whether an expression is a chain that starts at zod: `z.string().min(1)`.
-fn is_zod_value(program: &Program<'_>, value: At) -> bool {
+pub(super) fn is_zod_value(program: &Program<'_>, value: At) -> bool {
     let mut at = value;
     for _ in 0..MAX_CHAIN {
         match made_value(program, at) {
@@ -491,6 +532,13 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
         let sides = sides.into_iter().flatten().map(|node| At { node, ..call });
         return one_of(sides.map(|side| zod_in(program, side, left)));
     }
+    // `z.preprocess(change, z.object({ .. }))`: the model is told of the inner one.
+    if let Some(inner) = preprocessed(program, call) {
+        return zod_in(program, inner, left);
+    }
+    if let Some(inner) = standard_around(program, call) {
+        return zod_in(program, inner, left);
+    }
     let (on, name) = method(program, call)?;
     let first = program.module(call.file).and_then(|m| {
         m.arguments(call.node).first().map(|node| At {
@@ -613,10 +661,10 @@ fn shape(program: &Program<'_>, shape: Option<At>, fields: &mut DescribedFields)
 
 fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
     let left = left.checked_sub(1)?;
-    let mut fields = DescribedFields::none();
     let Some(shape) = object(program, at) else {
         // `isOpen ? { note: z.string() } : {}`, `isOpen && { .. }`: at times it has them.
         if let Some(keys) = either(program, at) {
+            let mut fields = DescribedFields::none();
             fields.needed = keys
                 .iter()
                 .map(|(key, _)| (key.to_string(), false))
@@ -628,21 +676,60 @@ fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedField
         }
         // `const { sort, ...rest } = schema.shape`.
         let (from, taken) = rest_of(program, at)?;
-        fields = shape_in(program, from, left)?;
+        let mut fields = shape_in(program, from, left)?;
         fields.retain(|key| !taken.iter().any(|t| t == key));
         return Some(fields);
     };
+    written_shape(program, shape, None, left)
+}
+
+/// The fields of a zod shape: `{ id: z.string() }`.
+pub(super) fn of_shape(program: &Program<'_>, at: At) -> Option<DescribedFields> {
+    shape_in(program, at, MAX_CHAIN)
+}
+
+/// The fields that a zod shape has beside those spread into it at `spread`:
+/// `{ ...tool.args, team: z.string() }`. `None`: it is no such shape.
+pub(super) fn beside(program: &Program<'_>, shape: At, spread: NodeId) -> Option<DescribedFields> {
+    let tree = &program.module(shape.file)?.tree;
+    let others = tree.children(shape.node).filter(|node| *node != spread);
+    let is_field = |(_, at): &(&str, At)| is_zod_value(program, *at);
+    // `z.object({ ...more(), ...tool.args })`.
+    let call = At {
+        node: tree.parent(tree.parent(shape.node)),
+        ..shape
+    };
+    let is_shape = is_zod_value(program, call)
+        || members(program, shape).list.iter().any(is_field)
+        || others
+            .filter_map(|node| tree.children(node).next())
+            .any(|node| {
+                let more = either(program, At { node, ..shape });
+                more.is_some_and(|more| more.iter().any(is_field))
+            });
+    is_shape.then(|| written_shape(program, shape, Some(spread), MAX_CHAIN))?
+}
+
+fn written_shape(
+    program: &Program<'_>,
+    shape: At,
+    without: Option<NodeId>,
+    left: usize,
+) -> Option<DescribedFields> {
+    let mut fields = DescribedFields::none();
     let tree = &program.module(shape.file)?.tree;
     let spreads = tree.children(shape.node);
     let spreads: Vec<At> = spreads
+        .filter(|node| Some(*node) != without)
         .filter(|node| tree.is(*node, "spread_element"))
         .filter_map(|node| tree.children(node).next())
         .map(|node| At { node, ..shape })
         .filter(|at| object(program, *at).is_none())
         .collect();
+    let has_spreads = !spreads.is_empty() || without.is_some();
     let named = members(program, shape);
     // A spread that is no object literal is looked at here, and hides nothing when it is shown.
-    let is_only_spreads = !spreads.is_empty()
+    let is_only_spreads = has_spreads
         && tree.children(shape.node).all(|node| match tree.kind(node) {
             "pair" => !tree
                 .child(node, "key")

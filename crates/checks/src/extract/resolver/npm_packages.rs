@@ -168,7 +168,8 @@ fn entry_paths(package: &Package, subpath: &str) -> Vec<String> {
     }
 }
 
-/// `src/sdk.ts` for `./dist/esm/sdk.d.ts`: folders that builds write to are left out.
+/// `src/sdk.ts` for `./dist/esm/sdk.d.ts` and for `./dist/src/sdk.js`: folders that builds write to
+/// are left out.
 fn source_of(dir: &str, entry: &str, path_set: &HashSet<&str>) -> Option<String> {
     let built = |folder: &str| {
         matches!(
@@ -186,7 +187,12 @@ fn source_of(dir: &str, entry: &str, path_set: &HashSet<&str>) -> Option<String>
         .split('.')
         .next()
         .filter(|s| !s.is_empty() && is_built)?;
-    let source = normalize_join(dir, "src");
+    // A build of the whole package keeps `src` in its paths.
+    let has_source = folders == "src" || folders.starts_with("src/");
+    let source = match has_source {
+        true => dir.to_string(),
+        false => normalize_join(dir, "src"),
+    };
     try_ecma_extensions(
         &normalize_join(&normalize_join(&source, folders), stem),
         path_set,

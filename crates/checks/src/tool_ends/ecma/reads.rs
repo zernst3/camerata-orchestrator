@@ -14,6 +14,7 @@ use super::listed::listed;
 use super::missing::{instead_of, leaves};
 use super::needs::need;
 use super::objects::{constant, members, object};
+use super::own_schema::is_of_the_tool;
 use super::refused::Refused;
 use super::roles::{Role, Roles};
 use super::schema::zod;
@@ -415,10 +416,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let parts = object(program, at).map(|object| members(program, object).list);
             let parts = parts.into_iter().flatten().map(|(_, at)| at);
             for at in std::iter::once(at).chain(parts) {
+                // An object under a name may stand in another file.
+                let Some(module) = program.module(at.file) else {
+                    continue;
+                };
                 match self.flow.roles.of(at) {
                     Some(Role::Field(key, _)) => {
                         let mut inside = module.tree.subtree(at.node);
-                        if inside.all(|node| self.is_given(module, At { node, ..call }, found)) {
+                        if inside.all(|node| self.is_given(module, At { node, ..at }, found)) {
                             keys.insert(key.to_string());
                         }
                     }
@@ -542,7 +547,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let schema = self.of_name(schema, found.start.name);
                 let fields = zod(program, schema).filter(|fields| fields.whole);
                 let Some(fields) = fields else {
-                    self.lose(found, at, CHECKED);
+                    let own = self.flow.roles.own_schemas();
+                    if is_of_the_tool(program, &own, schema) {
+                        found.uses_arguments |= is_for_it;
+                    } else {
+                        self.lose(found, at, CHECKED);
+                    }
                     return;
                 };
                 let is_for_it = is_for_it || is_for_all;
@@ -847,9 +857,15 @@ pub(super) fn calls_of_own<'s>(
     let mut found = Vec::new();
     for (file, module) in program.files() {
         for member in module.members_called(key) {
-            let node = module.tree.parent(*member);
+            let mut node = module.tree.parent(*member);
+            let mut callee = *member;
+            // `tool.confirm!(args)`.
+            if module.tree.is(node, "non_null_expression") {
+                callee = node;
+                node = module.tree.parent(node);
+            }
             let is_call = module.tree.is(node, "call_expression")
-                && module.tree.child(node, "function") == Some(*member);
+                && module.tree.child(node, "function") == Some(callee);
             if !is_call {
                 continue;
             }

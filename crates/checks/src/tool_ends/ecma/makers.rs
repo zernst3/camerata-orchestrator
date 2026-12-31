@@ -256,6 +256,22 @@ fn on_a_server(program: &Program<'_>, call: At, callee: NodeId, name: &str) -> O
         .then_some(takes)
 }
 
+/// The code of `server.registerTool(tool.name, { .. }, code)`, whose name is made while the app
+/// runs: a loop over a list of tools. The library hands it the arguments first all the same.
+pub(super) fn code_without_a_name(program: &Program<'_>, call: At) -> Option<At> {
+    let module = program.module(call.file)?;
+    let tree = &module.tree;
+    let callee = module.bare(tree.child(call.node, "function")?);
+    let name = tree.child(callee, "property")?;
+    let arguments = module.arguments(call.node);
+    let [first, _, code] = arguments.as_slice() else {
+        return None;
+    };
+    let here = |node| At { node, ..call };
+    let is_it = tree.text(name) == "registerTool" && !is_text(program, here(*first));
+    is_it.then(|| code_behind(program, here(*code)))?
+}
+
 /// The tool behind `tool({ ... })`.
 pub(super) fn of_options<'s>(program: &Program<'s>, options: At) -> Option<Made<'s>> {
     let parts = members(program, object(program, options)?);

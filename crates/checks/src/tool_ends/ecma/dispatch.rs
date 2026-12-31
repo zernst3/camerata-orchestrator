@@ -16,6 +16,8 @@ use super::own;
 use super::passed_on::is_passed_on;
 use super::reads::{calls_of_own, Runner, Start};
 use super::roles::{Role, Roles};
+use super::schema::is_zod_value;
+use super::second;
 use super::uses::{self, Known, Use, Uses};
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -70,6 +72,12 @@ pub(super) fn read<'s>(
     let names: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
     let by_names = by_names::hand(program, roles, &names);
     let flow = Flow::new(program, roles);
+    for (file, module) in program.files() {
+        let calls = module.calls.iter().map(|node| At { file, node: *node });
+        for code in calls.filter_map(|call| makers::code_without_a_name(program, call)) {
+            roles.hand(code, 0, Role::Args(Added::default()));
+        }
+    }
     let mut own_calls: HashMap<&str, Vec<At>> = HashMap::new();
     // Tools whose code gets the arguments first, with nothing in the code that hands them over.
     let mut handed: HashSet<usize> = HashSet::new();
@@ -85,7 +93,7 @@ pub(super) fn read<'s>(
         let tool = &ends.described[one.tool];
         if given.is_empty() {
             let code = match one.by_library {
-                true => code_behind(program, one.at).map(|code| (code, 0)),
+                true => code_behind(program, one.at).map(|code| (code, (0, None))),
                 false => code_beside(program, one.at).and_then(|code| {
                     Some((code, own::gets_arguments(program, code, &tool.fields)?))
                 }),
@@ -93,11 +101,13 @@ pub(super) fn read<'s>(
             if one.by_library || code.is_some() {
                 handed.insert(one.tool);
             }
-            if let Some((code, index)) = code {
+            if let Some((code, (index, inside))) = code {
                 flow.hand(code, &Names::only([tool.name.clone()]));
                 let within = one.within.filter(|key| own::takes_key(program, code, key));
                 let within = within.filter(|key| !tool.fields.needed.contains_key(*key));
-                let role = within.map_or_else(|| Role::Args(Added::default()), Role::Around);
+                let role = within
+                    .or(inside)
+                    .map_or_else(|| Role::Args(Added::default()), Role::Around);
                 roles.hand(code, index, role);
             }
             continue;
@@ -111,6 +121,7 @@ pub(super) fn read<'s>(
         let calls = given.into_iter().map(|(call, ..)| call);
         own_calls.entry(one.key).or_default().extend(calls);
     }
+    let seconds = second::hand(&flow, roles, own, ends);
     for (function, name) in alone(&flow, given) {
         flow.gives_only(function, name);
     }
@@ -235,7 +246,7 @@ pub(super) fn read<'s>(
             }
             Some(_) => None,
         };
-        let tool = &mut ends.described[one.tool];
+        let tool = &ends.described[one.tool];
         let start = Start {
             name: &tool.name,
             place: Place::of(program, one.at),
@@ -247,7 +258,10 @@ pub(super) fn read<'s>(
         };
         let (mut run, _) = runner.run(start);
         beside::settle(program, one.at, &tool.fields.needed, &mut run);
-        tool.by = RunBy::Itself(Some(run));
+        if let Some(second) = seconds.get(&one.tool) {
+            second::read(&runner, (one, second), ends, &mut run);
+        }
+        ends.described[one.tool].by = RunBy::Itself(Some(run));
     }
 }
 
@@ -624,7 +638,8 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
             let is_code = held.is_some()
                 || match object(program, at) {
                     Some(object) => code_of(program, &members(program, object)).is_some(),
-                    None => may_be_function(program, at),
+                    // `schemas[name]` gives what a tool takes, not what runs it.
+                    None => may_be_function(program, at) && !is_zod_value(program, at),
                 };
             names.push(name.clone());
             if !is_code {

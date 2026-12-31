@@ -450,6 +450,15 @@ pub(super) fn is_log(callee: &str) -> bool {
     parts.next().is_some() && matches!(last, "log" | "info" | "debug" | "warn" | "error" | "trace")
 }
 
+/// Whether a callee, as written, makes a sum of what it gets: `createHash("sha256").update`. No
+/// field can be taken out of that again.
+pub(super) fn is_hash(callee: &str) -> bool {
+    let on = callee.strip_suffix(".update").unwrap_or_default();
+    let maker = on.rsplit_once('(').map_or("", |(maker, _)| maker);
+    let maker = maker.rsplit('.').next().unwrap_or_default();
+    matches!(maker, "createHash" | "createHmac")
+}
+
 /// How much a function of the repository needs what its parameter `index` gets.
 fn by_parameter(
     program: &Program<'_>,

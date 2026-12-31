@@ -49,10 +49,24 @@ use self::form::ToolEnds;
 use crate::arch_checker::RepoView;
 use crate::model_calls::skipped;
 
+/// What the names of test files end in beside `.test` and `.spec`.
+const RUNNERS: &[&str] = &[
+    "vitest",
+    "clienttest",
+    "servertest",
+    "inttest",
+    "unittest",
+    "e2etest",
+    "-test",
+    "-spec",
+];
+
 /// Whether a file is no part of the product: a test, a copy, or what was built.
 fn is_left_out(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
-    skipped(path) || name.contains(".vitest.")
+    // `chat.clienttest.ts` and `chat.vitest.ts`: tests that a runner of its own takes.
+    let mut parts = name.split('.').skip(1);
+    skipped(path) || parts.any(|part| RUNNERS.iter().any(|runner| part.ends_with(runner)))
 }
 
 pub(crate) use self::ecma::{fields_of_schema, fields_of_type};

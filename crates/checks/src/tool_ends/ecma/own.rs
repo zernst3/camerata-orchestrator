@@ -1,9 +1,9 @@
 //! Tools in a style of the code's own: an object with a name, a description, a schema and the code
 //! that runs it, and a class for each tool.
 
-use super::objects::{code_of, constant, members, Members};
+use super::objects::{code_of, constant, members, object, Members};
 use super::roles::parameter_name;
-use super::schema::fields_shown;
+use super::schema::{fields_shown, is_zod};
 use crate::client_server::syntax::{plain_key, At, Program};
 use crate::tool_ends::form::DescribedFields;
 
@@ -39,6 +39,9 @@ const BESIDE: &[&str] = &[
     "params", "request", "session", "signal", "tenant", "tenantId", "user", "userId",
 ];
 
+/// Those that no model would give.
+const ABOUT_THE_CALL: &[&str] = &["context", "ctx", "env", "logger", "session", "signal"];
+
 /// Steps up from an object to the call that gives the tool its name.
 const MAX_UP: usize = 6;
 
@@ -69,7 +72,24 @@ pub(super) fn of_object<'s>(program: &Program<'s>, code: At) -> Option<OwnTool<'
 
 pub(super) fn schema(program: &Program<'_>, parts: &Members<'_>) -> Option<DescribedFields> {
     let mut found = SCHEMAS.iter().filter_map(|key| parts.get(key));
-    found.find_map(|at| fields_shown(program, at))
+    let shown = found.find_map(|at| fields_shown(program, at));
+    // `args: {}` says that it takes nothing. A JSON schema without a word allows all, and a file
+    // that uses zod writes none.
+    let empty = |key: &&'static str| {
+        let at = object(program, parts.get(key)?)?;
+        let inner = members(program, at);
+        (inner.whole && inner.list.is_empty()).then_some((*key, at))
+    };
+    shown.or_else(|| {
+        let (key, at) = SCHEMAS.iter().find_map(empty)?;
+        let may_be_json = key.to_lowercase().contains("schema") || key == "parameters";
+        let specifiers = program.module(at.file).map(|module| module.specifiers());
+        let uses_zod = specifiers.is_some_and(|all| all.into_iter().any(is_zod));
+        Some(match may_be_json && !uses_zod {
+            true => DescribedFields::not_shown(),
+            false => DescribedFields::none(),
+        })
+    })
 }
 
 /// The name in `define("search", { .. })` and `define("search", async () => ({ .. }))`, for the
@@ -100,27 +120,29 @@ fn name_before(program: &Program<'_>, code: At) -> Option<At> {
 }
 
 /// Which parameter of the code of a tool gets the arguments, when no call shows it: one of a
-/// usual name, or one that takes a described field out.
+/// usual name, or one that takes a described field out. With the key it has them under, if any:
+/// `execute({ input, context })`.
 pub(super) fn gets_arguments(
     program: &Program<'_>,
     function: At,
     fields: &DescribedFields,
-) -> Option<usize> {
+) -> Option<(usize, Option<&'static str>)> {
     let module = program.module(function.file)?;
     let tree = &module.tree;
     let names: Vec<_> = (0..)
         .map_while(|index| parameter_name(module, function.node, index))
         .map(|(_, name)| name)
         .collect();
+    let keys_of = |pattern| {
+        let keys = tree.children(pattern).map(|part| {
+            let key = tree.child(part, "key").or_else(|| tree.child(part, "left"));
+            plain_key(tree.text(key.unwrap_or(part)))
+        });
+        keys.collect::<Vec<&str>>()
+    };
     let fits = |name| match tree.kind(name) {
         "object_pattern" => {
-            let keys: Vec<&str> = tree
-                .children(name)
-                .map(|part| {
-                    let key = tree.child(part, "key").or_else(|| tree.child(part, "left"));
-                    plain_key(tree.text(key.unwrap_or(part)))
-                })
-                .collect();
+            let keys = keys_of(name);
             keys.iter().any(|key| fields.needed.contains_key(*key))
                 && !keys
                     .iter()
@@ -143,10 +165,31 @@ pub(super) fn gets_arguments(
         .child(function.node, "name")
         .map(|name| tree.text(name));
     if name == Some("_call") {
-        return Some(0);
+        return Some((0, None));
     }
-    let found = names.iter().position(|name| fits(*name));
-    found.or(is_left_out.then_some(0))
+    if let Some(found) = names.iter().position(|name| fits(*name)) {
+        return Some((found, None));
+    }
+    // `({ input: { id }, context })`, where no field has one of these names.
+    let around = names.iter().enumerate().find_map(|(index, name)| {
+        let keys = tree.is(*name, "object_pattern").then(|| keys_of(*name))?;
+        let is_known = |key: &&str| WHOLE.contains(key) || BESIDE.contains(key);
+        // `({ context })` takes none of the arguments.
+        let is_without = !keys.is_empty()
+            && keys
+                .iter()
+                .all(|key| ABOUT_THE_CALL.contains(key) && !fields.needed.contains_key(*key));
+        if is_without {
+            return Some((index, Some("input")));
+        }
+        let mut whole = WHOLE.iter().filter(|key| keys.contains(key));
+        let only = whole.next().filter(|_| whole.next().is_none())?;
+        let is_it = keys
+            .iter()
+            .all(|key| is_known(key) && !fields.needed.contains_key(*key));
+        is_it.then_some((index, Some(*only)))
+    });
+    around.or(is_left_out.then_some((0, None)))
 }
 
 /// Whether a function takes `key` out of its first parameter: `({ context }) => ..`, or

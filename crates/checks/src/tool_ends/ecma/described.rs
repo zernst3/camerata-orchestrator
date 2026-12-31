@@ -9,6 +9,7 @@ use super::own::{self, OwnTool};
 use super::parts;
 use super::roles::Roles;
 use super::schema::{fields, is_schema, method};
+use super::second;
 use super::sets::Sets;
 use super::spec_tool::of_call;
 use crate::client_server::syntax::module::{is_class, Module};
@@ -41,6 +42,8 @@ pub(super) struct Own<'s> {
     /// The key it stands under.
     pub(super) key: &'s str,
     pub(super) at: At,
+    /// The object that is the tool, when it is one.
+    pub(super) object: Option<At>,
     /// A library runs it and hands it the arguments first. Otherwise a call in the code says what
     /// it gets.
     pub(super) by_library: bool,
@@ -137,13 +140,16 @@ pub(super) fn read<'s>(
         }
     }
     let mut written = reader.known.clone();
-    written.retain(|at, _| !reader.made.contains(at));
-    let copies = parts::read(
+    let own = reader.own.iter().filter(|own| !own.by_library);
+    let own: HashSet<usize> = own.map(|own| own.tool).collect();
+    written.retain(|at, tool| own.contains(tool) || !reader.made.contains(at));
+    let (copies, taken) = parts::read(
         program,
         (roles.handlers(), roles.held()),
-        &written,
+        (&written, &own, &second::keys(program, &reader.own)),
         &mut reader.ends.described,
     );
+    roles.know_of_tools(taken);
     // `{ name: tool.name, .. }` of a tool that is described is no other one.
     let copies: Vec<Place> = copies.iter().map(|at| Place::of(program, *at)).collect();
     let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);
@@ -281,10 +287,11 @@ impl<'s> Reader<'_, 's> {
             tool: self.ends.described.len(),
             key,
             at,
+            object: Some(code).filter(|code| self.program.kind(*code) == "object"),
             by_library: false,
             within: None,
         });
-        // Its two ends stand together, and nothing that takes it can change that.
+        // Its two ends stand together.
         self.made.insert(code);
         let element = self.add(code, name, tool.fields, RunBy::Itself(None));
         // A class is long, and its name stands for it.
@@ -410,6 +417,7 @@ impl<'s> Reader<'_, 's> {
                     tool: self.ends.described.len(),
                     key,
                     at,
+                    object: None,
                     by_library: false,
                     within: None,
                 });
@@ -531,6 +539,7 @@ impl<'s> Reader<'_, 's> {
                     tool: self.ends.described.len(),
                     key,
                     at,
+                    object: None,
                     by_library: true,
                     within: made.within,
                 });

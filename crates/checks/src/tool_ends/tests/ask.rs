@@ -287,6 +287,7 @@ def answer(messages):
     let ecma = r#"
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { check } from "schema-checks";
 const client = new Anthropic();
 const models = {
   list_events: z.object({
@@ -298,13 +299,13 @@ export async function answer(messages) {
   const reply = await client.messages.create({ model: "m", messages, tools });
   for (const block of reply.content) {
     if (block.type !== "tool_use") continue;
-    const data = models[block.name].parse(block.input);
+    const data = check(models[block.name], block.input);
     if (block.name === "list_events") await events(data.date);
   }
 }
 "#;
     let files = [("agent.ts", ecma)];
-    let answer = "TOOL list_events\nPICKED AT agent.ts:16\nCALLED AT agent.ts:16\nNOT CONVERTED\nREADS day needed AT agent.ts:7\n";
+    let answer = "TOOL list_events\nPICKED AT agent.ts:17\nCALLED AT agent.ts:17\nNOT CONVERTED\nREADS day needed AT agent.ts:8\n";
     let kept = left(&files, answer);
     assert!(kept[0].starts_with("Can't tell"), "{kept:?}");
 }

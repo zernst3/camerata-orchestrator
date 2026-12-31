@@ -1,6 +1,6 @@
 //! A class that is a tool: `class Search extends BaseTool { name = "search"; execute(args) { .. } }`.
 
-use super::objects::{constant, members, object};
+use super::objects::{constant, members, object, Members};
 use super::own::{schema, OwnTool, SCHEMAS};
 use super::schema::fields_shown;
 use crate::client_server::syntax::module::{is_function, Module};
@@ -31,6 +31,21 @@ pub(super) fn of_class<'s>(program: &Program<'s>, class: At) -> Option<OwnTool<'
         Some((*key, code.filter(|at| is_function(program.kind(*at)))?))
     })?;
     let is_own = |key: &str| own.contains(&key);
+    if let Some(told) = decorated(program, module, class) {
+        let mut schemas = SCHEMAS
+            .iter()
+            .filter_map(|key| value(program, module, class, key));
+        let fields = schemas.find_map(|at| fields_shown(program, at));
+        let has_schema = || SCHEMAS.iter().any(|key| is_own(key));
+        let fields = fields.or_else(|| has_schema().then(DescribedFields::not_shown));
+        if let Some(fields) = schema(program, &told).or(fields) {
+            return Some(OwnTool {
+                name: told.get("name")?,
+                fields,
+                code: method,
+            });
+        }
+    }
     if is_own("name") || SCHEMAS.iter().any(|key| is_own(key)) {
         let name = value(program, module, class, "name");
         let name = name.filter(|at| constant(program, *at).is_some());
@@ -71,6 +86,27 @@ pub(super) fn of_class<'s>(program: &Program<'s>, class: At) -> Option<OwnTool<'
         name: parts.get("name")?,
         fields: schema(program, &parts)?,
         code: method,
+    })
+}
+
+/// What a decorator says about the tool a class is: `@Tool({ name: "search", description: ".." })`.
+fn decorated<'s>(program: &Program<'s>, module: &Module<'s>, class: At) -> Option<Members<'s>> {
+    let tree = &module.tree;
+    // Before `export class`, a decorator stands beside the class.
+    let up = tree.parent(class.node);
+    let around = tree.is(up, "export_statement").then_some(up);
+    let nodes = std::iter::once(class.node).chain(around);
+    let mut decorators = nodes
+        .flat_map(|node| tree.children(node))
+        .filter(|node| tree.is(*node, "decorator"));
+    decorators.find_map(|decorator| {
+        let call = tree.children(decorator).next()?;
+        let node = *module.arguments(call).first()?;
+        let told = members(program, object(program, At { node, ..class })?);
+        let is_named = told
+            .get("name")
+            .is_some_and(|name| constant(program, name).is_some());
+        (is_named && told.get("description").is_some()).then_some(told)
     })
 }
 

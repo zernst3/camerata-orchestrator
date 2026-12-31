@@ -1,9 +1,10 @@
 //! Where the description of a tool, or a part of it, stands after it was written.
 
+mod around;
 mod used;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::held::Held;
 use super::objects::{members, object};
@@ -13,8 +14,9 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::form::{Described, Unsure};
-use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
+use crate::tool_ends::parts::{open, Level, Named, Opens, Part, SCHEMAS, TOOLS};
 use crate::tool_ends::quick::ByPlace;
+use crate::tool_ends::reasons::CHANGED;
 
 /// Expressions followed into one another.
 const MAX_DEPTH: usize = 40;
@@ -49,6 +51,15 @@ const READS_LIST: &[&str] = &[
 const GIVES_TOOL: &[&str] = &["find", "findLast", "at", "get"];
 const GIVES_LIST: &[&str] = &["filter", "slice", "concat", "values"];
 
+/// Where the code takes something out of a described tool, whichever it is.
+#[derive(Default)]
+pub(super) struct OfTools {
+    /// `tool.args`.
+    pub(super) schemas: HashSet<At>,
+    /// `tool.confirm(args)`, beside the call that runs it, with the tools it may be.
+    pub(super) calls: HashMap<At, BTreeSet<usize>>,
+}
+
 struct Parts<'p, 's> {
     program: &'p Program<'s>,
     /// Functions that a server answers with.
@@ -65,15 +76,17 @@ struct Parts<'p, 's> {
 }
 
 /// Leave the tools open whose description is changed later, or goes where it is not followed.
-/// `written` says where each of them stands. Gives back the objects that are made of one.
+/// `written` says where each of them stands, and `own` which hold their code. `keys`:
+/// where these hold more functions. Gives back the objects that are made of one, and what the code
+/// takes out of one.
 pub(super) fn read<'s>(
     program: &Program<'s>,
     (handlers, held): (&Handlers, &Held<'s>),
-    written: &HashMap<At, usize>,
+    (written, own, keys): (&HashMap<At, usize>, &HashSet<usize>, &BTreeSet<&str>),
     described: &mut [Described],
-) -> Vec<At> {
+) -> (Vec<At>, OfTools) {
     if written.is_empty() {
-        return Vec::new();
+        return Default::default();
     }
     let mut copies = Vec::new();
     let mut parts = Parts {
@@ -100,6 +113,9 @@ pub(super) fn read<'s>(
             if module.bare(node) != node {
                 continue;
             }
+            if parts.around(module, at, described) {
+                continue;
+            }
             let Some(part) = parts.of(at) else {
                 continue;
             };
@@ -112,13 +128,22 @@ pub(super) fn read<'s>(
                     place: Place::of(program, at),
                     reason,
                 };
-                if !parts.named.give(described, Some(&part)) {
-                    open(described, &part, opens, &unsure);
+                if parts.named.give(described, Some(&part)) {
+                    continue;
                 }
+                // The two ends of these stand together. Only a change to the fields counts.
+                let is_change = opens == Opens::Fields && unsure.reason == CHANGED;
+                let mut part = part;
+                part.tools.retain(|tool| is_change || !own.contains(tool));
+                open(described, &part, opens, &unsure);
             }
         }
     }
-    copies
+    let of_tools = OfTools {
+        schemas: parts.schemas_taken(),
+        calls: parts.called_on_a_tool(keys, own),
+    };
+    (copies, of_tools)
 }
 
 impl<'s> Parts<'_, 's> {

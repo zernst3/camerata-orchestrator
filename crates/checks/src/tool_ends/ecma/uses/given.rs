@@ -3,7 +3,7 @@
 use super::super::dispatch::called;
 use super::super::libraries::{callee_of, library_of, MAX_INNER};
 use super::super::mended::asks_for_none;
-use super::super::needs::is_log;
+use super::super::needs::{is_hash, is_log};
 use super::super::roles::{copies, parameter_name, Role};
 use super::quiet::is_thrown;
 use super::{Fate, Uses, MAX_STEPS};
@@ -63,6 +63,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
             // The same names with other values, or a text of all of them. Where that goes counts.
             ["Object", "entries"] if what == What::Whole && !held && is_made_anew(tree, call) => {
                 Ok((call, What::Said))
+            }
+            // A list of some values, without their names: what is hidden in a log.
+            ["Object", "entries"] if what == What::Whole && !held => {
+                match values_alone(tree, call) {
+                    Some(list) => Ok((list, What::Said)),
+                    None => Err(self.argument(module, argument, what, held)),
+                }
             }
             ["Object", "fromEntries"] if what == What::Said => Ok((call, what)),
             ["Number" | "parseInt" | "parseFloat"] => Ok((call, what)),
@@ -295,7 +302,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             .map(|c| module.bare(c));
         let text = callee.map_or("", |c| tree.text(c));
         let first = tree.children(list).next() == Some(argument.node);
-        if is_log(text) || is_thrown(module, call.node) {
+        if is_log(text) || is_hash(text) || is_thrown(module, call.node) {
             return Understood;
         }
         // `later.push(call)`: what runs from that list later is looked at there.
@@ -366,6 +373,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if matches!(what, What::Name | What::OfName | What::Said)
             && self.adds_to_a_list(module, call)
         {
+            return Understood;
+        }
+        // `tool.confirm(args)`: looked at with the tool that holds it.
+        if what == What::Whole && !held && !self.flow.roles.tools_of(call).is_empty() {
             return Understood;
         }
         let is_own = method.is_some_and(|m| self.known.own_keys.contains(m));
@@ -510,6 +521,35 @@ fn is_made_anew(tree: &Syntax<'_>, call: NodeId) -> bool {
     let body = callback.and_then(|callback| tree.child(callback, "body"));
     method == Some("map")
         && body.is_some_and(|body| matches!(tree.kind(body), "array" | "template_string"))
+}
+
+/// The list in `Object.entries(args).filter(([key]) => ..).map(([, value]) => value)`.
+fn values_alone(tree: &Syntax<'_>, call: NodeId) -> Option<NodeId> {
+    let next = |node| {
+        let up = tree.parent(node);
+        let method = tree.child(up, "property").map(|p| tree.text(p))?;
+        let call = tree.parent(up);
+        let all = tree.child(call, "arguments")?;
+        Some((method, tree.children(all).next()?, call))
+    };
+    let mut node = call;
+    while let Some(("filter", _, filtered)) = next(node) {
+        node = filtered;
+    }
+    let (_, callback, list) = next(node).filter(|(method, ..)| *method == "map")?;
+    let taken = tree.children(tree.child(callback, "parameters")?).next()?;
+    let taken = tree.child(taken, "pattern").unwrap_or(taken);
+    // `[, value]`: the name is left out.
+    let mut parts = tree.children(taken);
+    let only = parts.next().filter(|_| parts.next().is_none())?;
+    let is_value = tree.is(taken, "array_pattern")
+        && tree
+            .text(taken)
+            .trim_start_matches('[')
+            .trim_start()
+            .starts_with(',')
+        && tree.child(callback, "body").map(|body| tree.text(body)) == Some(tree.text(only));
+    is_value.then_some(list)
 }
 
 /// `Object.keys(args).length`, and `Object.values(args).some((v) => v !== undefined)`.

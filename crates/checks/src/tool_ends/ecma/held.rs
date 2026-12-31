@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use super::changed::Changed;
+use super::injected::Injected;
 use super::objects::members;
 use super::schema::method;
 use crate::client_server::syntax::module::{is_function, Binding, Module};
@@ -88,6 +89,7 @@ impl Known {
             calls: &known.calls,
             made: &made,
             changed,
+            injected: Injected::default(),
         };
         let mut found = Vec::new();
         for call in open {
@@ -131,6 +133,7 @@ struct Search<'a, 'p, 's> {
     /// Where objects of a class are made.
     made: &'a HashMap<At, Vec<At>>,
     changed: &'a Changed<'s>,
+    injected: Injected,
 }
 
 impl<'s> Search<'_, '_, 's> {
@@ -298,6 +301,26 @@ impl<'s> Search<'_, '_, 's> {
         })
     }
 
+    /// What a field holds that a framework gives an object: `constructor(private rates: Rates)`.
+    /// No code makes that object, so the type of the field says which one it is.
+    fn of_injected(
+        &self,
+        class: At,
+        key: &'s str,
+        path: &[&'s str],
+        left: &mut usize,
+        found: &mut Vec<At>,
+    ) -> bool {
+        let Some((method, rest)) = path.split_first() else {
+            return false;
+        };
+        let given = self.injected.class_of(self.program, class, key);
+        given.is_some_and(|given| {
+            !self.injected.is_replaced(self.program, given, method)
+                && self.of_field(given, method, rest, left, found)
+        })
+    }
+
     /// What a field of an object of the repository's own class holds.
     fn of_field(
         &self,
@@ -320,17 +343,19 @@ impl<'s> Search<'_, '_, 's> {
             return own.is_some_and(|value| self.functions(value, path, left, found));
         }
         if let Some((constructor, index)) = property_of_constructor(module, class.node, key) {
-            return self.of_parameter(here(constructor), index, path, left, found);
+            if self.made.contains_key(&class) {
+                return self.of_parameter(here(constructor), index, path, left, found);
+            }
         }
         match self.program.member_of(Value::Instance(class), key) {
             Value::Code(code) => self.functions(code, path, left, found),
-            _ => false,
+            _ => self.of_injected(class, key, path, left, found),
         }
     }
 }
 
 /// `constructor(private readonly runTool: ..)`: the parameter that is a field as well.
-fn property_of_constructor(
+pub(super) fn property_of_constructor(
     module: &Module<'_>,
     class: NodeId,
     key: &str,

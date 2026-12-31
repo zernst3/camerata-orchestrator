@@ -5,8 +5,8 @@
 //! arguments are followed through names, patterns and the parameters of the repository's own
 //! functions. An expression that is not reached from such a place has no role.
 
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::cell::{Cell, OnceCell, Ref, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 mod carriers;
@@ -22,7 +22,8 @@ use self::forms::{is_a_list, returned};
 use super::aside::{keeps_calls, list_of, Lists};
 use super::held::Held;
 use super::mended::is_mended;
-use super::objects::{at_times, either, members, object, pattern_of_rest, says_nothing};
+use super::objects::{at_times, constant, either, members, object, pattern_of_rest, says_nothing};
+use super::parts::OfTools;
 use super::protocol::Handlers;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
 use crate::client_server::syntax::tree::NodeId;
@@ -102,6 +103,7 @@ pub(super) struct Roles<'p, 's> {
     known: RefCell<ByPlace<Option<Role<'s>>>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
+    of_tools: RefCell<OfTools>,
     /// Where code writes to the object a name holds.
     writes: Writes<Scoped<'s>, Write<'s>>,
     /// The functions that give back what they get.
@@ -127,6 +129,7 @@ impl<'p, 's> Roles<'p, 's> {
             program,
             known: RefCell::default(),
             handed: RefCell::default(),
+            of_tools: RefCell::default(),
             writes: RefCell::default(),
             helpers: RefCell::default(),
             carriers: RefCell::default(),
@@ -146,6 +149,21 @@ impl<'p, 's> Roles<'p, 's> {
             self.known.borrow_mut().clear();
         }
         is_new
+    }
+
+    /// Where the code takes the schema out of a described tool, whichever it is.
+    pub(super) fn own_schemas(&self) -> Ref<'_, HashSet<At>> {
+        Ref::map(self.of_tools.borrow(), |of| &of.schemas)
+    }
+
+    /// The tools of which `call` may call a function beside the one that runs them.
+    pub(super) fn tools_of(&self, call: At) -> BTreeSet<usize> {
+        let of_tools = self.of_tools.borrow();
+        of_tools.calls.get(&call).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn know_of_tools(&self, taken: OfTools) {
+        self.of_tools.replace(taken);
     }
 
     pub(super) fn handlers(&self) -> &Handlers {
@@ -705,9 +723,20 @@ impl<'p, 's> Roles<'p, 's> {
         let tree = &module.tree;
         tree.children(pattern.node)
             .all(|part| match tree.kind(part) {
-                "pair_pattern" => tree
-                    .child(part, "key")
-                    .is_none_or(|key| !tree.is(key, "computed_property_name")),
+                // `{ [PROJECT]: _, ...rest }`: `PROJECT` is a text of the code.
+                "pair_pattern" => tree.child(part, "key").is_none_or(|key| {
+                    !tree.is(key, "computed_property_name")
+                        || tree.children(key).next().is_some_and(|name| {
+                            constant(
+                                self.program,
+                                At {
+                                    node: name,
+                                    ..pattern
+                                },
+                            )
+                            .is_some()
+                        })
+                }),
                 "rest_pattern" => tree.children(part).next().is_some_and(|name| {
                     self.of(At {
                         node: name,
