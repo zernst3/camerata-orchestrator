@@ -211,13 +211,17 @@ pub(super) struct Look<'c, 'p, 's> {
     pub(super) asked: &'c Cell<Option<At>>,
 }
 
-impl Look<'_, '_, '_> {
+impl<'s> Look<'_, '_, 's> {
     pub(super) fn shape(&self, at: At, left: usize) -> Shape {
         let Some(left) = left.checked_sub(1) else {
             return Shape::Unknown;
         };
         let program = self.code.program;
-        let made = match program.value(at) {
+        let value = match program.value(at) {
+            Value::Unknown => self.first_value(at).unwrap_or(Value::Unknown),
+            value => value,
+        };
+        let made = match value {
             Value::Code(made) => made,
             // The helper around the call gets it from its caller.
             Value::Param(file, param) if param.path.is_empty() && param.default.is_none() => {
@@ -225,6 +229,9 @@ impl Look<'_, '_, '_> {
                     file,
                     node: param.function,
                 };
+                if let Some(shape) = self.set_anew(at, of, param.index, left) {
+                    return shape;
+                }
                 let by = self.by.iter().copied();
                 let mut by = by.filter(|by| *by != self.sends && self.is_run_by(of, *by));
                 let by = by.next();
@@ -254,7 +261,10 @@ impl Look<'_, '_, '_> {
             }
             Value::Param(file, param) => return self.got(at, (file, &param)),
             Value::Global(path) if path == ["undefined"] => return Shape::Nothing,
-            _ => return Shape::Unknown,
+            _ => {
+                let checked = self.data_of_a_check(at);
+                return checked.map_or(Shape::Unknown, Shape::Fields);
+            }
         };
         let Some(module) = program.module(made.file) else {
             return Shape::Unknown;
@@ -293,6 +303,7 @@ impl Look<'_, '_, '_> {
             }
             "call_expression" if self.is_a_list(made) => self.list(at, made, left),
             "call_expression" => self.called(at, made, left),
+            "new_expression" => self.described_by_the_code(made, left),
             _ => Shape::Unknown,
         }
     }
@@ -338,11 +349,17 @@ impl Look<'_, '_, '_> {
             return self.together(call, left);
         }
         let Some(function) = program.callee(call) else {
-            return Shape::Unknown;
+            return self.described_by_the_code(call, left);
         };
+        let is_awaited = program.module(call.file).is_some_and(|module| {
+            let up = module.tree.parent(call.node);
+            module.tree.is(up, "await_expression")
+        });
         let is_plain = program.module(function.file).is_some_and(|module| {
             let head = module.tree.text(function.node);
-            !head.starts_with("async") && !head.starts_with("function*")
+            let is_later = head.starts_with("async");
+            (!is_later || is_awaited && !head.contains("function*"))
+                && !head.starts_with("function*")
         });
         match program.returns(function).as_slice() {
             [only] if is_plain => {
@@ -361,6 +378,16 @@ impl Look<'_, '_, '_> {
             }
             _ => Shape::Unknown,
         }
+    }
+
+    /// A document of a database, or what a check leaves of a message.
+    fn described_by_the_code(&self, made: At, left: usize) -> Shape {
+        let found = self.document(made).or_else(|| self.checked(made));
+        let Some(mut fields) = found else {
+            return Shape::Unknown;
+        };
+        self.kept_object(made, left, &mut fields);
+        Shape::Fields(fields)
     }
 
     fn object(&self, at: At, made: At, left: usize) -> Fields {
@@ -497,6 +524,7 @@ impl Look<'_, '_, '_> {
                 let name = called.map_or("", |c| module.tree.text(c));
                 name.starts_with("console.") || name == "JSON.stringify"
             })
+            || self.put_in_by_a_package(call, None) == Some(&[])
     }
 
     /// `Object.assign({}, note, { at: now() })`

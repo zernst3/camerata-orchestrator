@@ -5,10 +5,12 @@
 //! library.
 
 pub mod compare;
+mod documents;
 pub(super) mod given;
 pub(super) mod got;
 mod kept_rows;
 pub(super) mod kinds;
+mod left_alone;
 mod onward;
 mod prepared;
 pub(super) mod rows;
@@ -163,6 +165,18 @@ impl Shape {
         }
         if let Shape::Got(_) = self {
             *self = Shape::Unknown;
+        }
+    }
+
+    /// Code that isn't followed had it: it may have more fields, and others in them.
+    pub(in crate::message_ends) fn may_be_changed(&mut self) {
+        match self {
+            Shape::Fields(fields) => {
+                fields.open = true;
+                let all = fields.all.values_mut();
+                all.for_each(|shape| *shape = Shape::Unknown);
+            }
+            _ => *self = Shape::Unknown,
         }
     }
 

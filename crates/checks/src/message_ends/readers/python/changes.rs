@@ -201,7 +201,11 @@ impl<'t> Walk<'t> {
             if !file.is_name(*place) || file.scopes.around(*place, of) != scope {
                 continue;
             }
-            let Some(up) = file.up(*place) else {
+            // `m` in `m = clean(m)` is the one before.
+            let is_before = made.kind() != "function_definition"
+                && made.start_byte() <= place.start_byte()
+                && place.end_byte() <= made.end_byte();
+            let Some(up) = file.up(*place).filter(|_| !is_before) else {
                 continue;
             };
             let outer = file.up(up);
@@ -292,8 +296,11 @@ impl<'t> Walk<'t> {
                         && up.child_by_field_name("left") == Some(*place) =>
                 {
                     let right = up.child_by_field_name("right");
+                    let is_in_it = !self.is_set_before(at, name)
+                        && up.start_byte() <= name.start_byte()
+                        && name.end_byte() <= up.end_byte();
                     match right.and_then(|right| self.made_anew(at, right, of)) {
-                        _ if self.runs(at, *place, name) == Runs::After => {}
+                        _ if is_in_it || self.runs(at, *place, name) == Runs::After => {}
                         Some(more) => {
                             let more = more.into_iter().map(|key| (key, Shape::Unknown));
                             fields.all.extend(more);
@@ -313,11 +320,44 @@ impl<'t> Walk<'t> {
                     }
                     None => fields.open = true,
                 },
+                // `kept[1] = data`, `known = data`
+                "assignment"
+                    if up.child_by_field_name("right") == Some(*place) && *place != name =>
+                {
+                    let is_before = self.runs(at, *place, name) != Runs::After;
+                    match self.put_in_elsewhere(at, *place) {
+                        Some(more) => {
+                            let more = more.into_iter().map(|key| (key, Shape::Unknown));
+                            fields.all.extend(more);
+                        }
+                        None => fields.open |= is_before,
+                    }
+                }
+                // `run(fill, [data])`
+                "list" | "tuple" | "set" | "list_splat" | "pair"
+                    if *place != name && self.runs(at, *place, name) != Runs::After =>
+                {
+                    fields.open |= !self.is_in_a_quiet_call(at, up);
+                }
                 "assignment" | "pair" | "subscript" | "comparison_operator" => {}
+                "keyword_argument" if up.child_by_field_name("value") != Some(*place) => {}
+                "keyword_argument" if *place == name => {}
+                "keyword_argument" if self.runs(at, *place, name) == Runs::After => {}
+                "keyword_argument" => match self.put_in_elsewhere(at, *place) {
+                    Some(more) => {
+                        let more = more.into_iter().map(|key| (key, Shape::Unknown));
+                        fields.all.extend(more);
+                    }
+                    None => fields.open = true,
+                },
                 // It is handed to something else after it was sent, or in another branch.
                 // The helper that sends it is looked at by itself.
                 "argument_list" if *place == name => {}
                 "argument_list" if self.runs(at, *place, name) == Runs::After => {}
+                "argument_list" if self.put_in_elsewhere(at, *place).is_some() => {
+                    let more = self.put_in_elsewhere(at, *place).into_iter().flatten();
+                    fields.all.extend(more.map(|key| (key, Shape::Unknown)));
+                }
                 "argument_list" => {
                     let called = outer.and_then(|call| call.child_by_field_name("function"));
                     let called = called.map_or("", |f| file.text(f));
@@ -357,6 +397,36 @@ impl<'t> Walk<'t> {
             fields.open |= key.is_none() || when == Runs::Maybe || !again.is_empty();
         }
         fields
+    }
+
+    /// `emit("said", [data])`, `json.dumps({"note": data})`: what holds it goes out and is gone.
+    fn is_in_a_quiet_call(&self, at: usize, held: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let mut node = held;
+        while matches!(
+            node.kind(),
+            "list" | "tuple" | "set" | "pair" | "dictionary" | "parenthesized_expression"
+        ) {
+            match file.up(node) {
+                Some(up) => node = up,
+                None => return false,
+            }
+        }
+        if node.kind() == "return_statement" {
+            return true;
+        }
+        if node.kind() == "keyword_argument" {
+            node = file.up(node).unwrap_or(node);
+        }
+        let call = file.up(node).filter(|_| node.kind() == "argument_list");
+        let called = call.and_then(|call| call.child_by_field_name("function"));
+        let is_quiet = |node: Option<Node<'t>>| {
+            let name = node.map_or("", |node| file.text(node));
+            is_quiet(name.rsplit('.').next().unwrap_or(name))
+        };
+        // `loop.call_soon_threadsafe(queue.put_nowait, (kind, data))`
+        let first = call.and_then(|call| call.child_by_field_name("arguments"));
+        is_quiet(called) || is_quiet(first.and_then(|all| all.named_child(0)))
     }
 
     /// Whether a part of `data["order"]` is set or put in: `data["order"]["nick"] = name`,
@@ -408,7 +478,7 @@ impl<'t> Walk<'t> {
 
     /// The fields of `data.update({"at": now()})` and `data.update(at=now())`. `None` when the
     /// code doesn't show them.
-    fn put_in_by(&self, at: usize, call: Node<'t>) -> Option<Vec<String>> {
+    pub(super) fn put_in_by(&self, at: usize, call: Node<'t>) -> Option<Vec<String>> {
         let file = &self.files[at];
         let mut given = Arguments::of(file, call);
         // `data |= {"at": now()}`

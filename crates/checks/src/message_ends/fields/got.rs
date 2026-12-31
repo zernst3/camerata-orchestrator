@@ -5,8 +5,9 @@
 use super::given;
 use super::taken::parameters;
 use super::{Fields, Shape};
-use crate::client_server::syntax::module::Param;
-use crate::client_server::syntax::{At, FileId};
+use crate::client_server::syntax::module::{Binding, Param};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{At, FileId, Value};
 use crate::client_server::Place;
 use crate::message_ends::code::{Code, Run};
 use crate::message_ends::form::{End, Road};
@@ -57,7 +58,7 @@ pub struct Gets {
     pub(in crate::message_ends) text: Option<Wired>,
 }
 
-impl given::Look<'_, '_, '_> {
+impl<'s> given::Look<'_, '_, 's> {
     /// The value of a parameter that no caller gives. `at` is the place that sends it.
     pub(super) fn got(&self, at: At, (file, param): (FileId, &Param<'_>)) -> Shape {
         let of = At {
@@ -84,7 +85,7 @@ impl given::Look<'_, '_, '_> {
         };
         // Its own names lead to each other: `const note = message`.
         let parameter = program_parameter(self.code, of, param.index);
-        if self.is_set_anew(parameter.unwrap_or(at)) {
+        if parameter.is_none() && !self.set_to(at).is_empty() {
             return Shape::Unknown;
         }
         match parameter {
@@ -110,18 +111,117 @@ impl given::Look<'_, '_, '_> {
         }
     }
 
-    /// `message = JSON.parse(message)`
-    fn is_set_anew(&self, name: At) -> bool {
-        let Some(module) = self.code.program.module(name.file) else {
+    /// The parameter of a name that is given another value later. [`Self::set_anew`] says which of
+    /// the two it is.
+    pub(super) fn first_value(&self, at: At) -> Option<Value<'s>> {
+        let module = self.code.program.module(at.file)?;
+        let is_name = matches!(
+            module.tree.kind(at.node),
+            "identifier" | "shorthand_property_identifier"
+        );
+        let key = module.key_of(module.tree.text(at.node), at.node);
+        match module.binding_at(key.filter(|_| is_name)?)? {
+            Binding::Param(param) if param.path.is_empty() && param.default.is_none() => {
+                Some(Value::Param(at.file, param.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// What the parameter `index` of `function` is at the place `at`, when the function gives its
+    /// name another value: `message = clean(message)`. `None` when it is still what a caller gave.
+    pub(super) fn set_anew(
+        &self,
+        at: At,
+        function: At,
+        index: usize,
+        left: usize,
+    ) -> Option<Shape> {
+        let name = program_parameter(self.code, function, index)?;
+        let set = self.set_to(name);
+        if set.is_empty() {
+            return None;
+        }
+        let module = self.code.program.module(name.file)?;
+        let tree = &module.tree;
+        let [Some(value)] = set.as_slice() else {
+            return Some(Shape::Unknown);
+        };
+        // `const first = message; message = clean(message); send(first)`
+        if at.file != name.file || tree.text(at.node) != tree.text(name.node) {
+            return Some(Shape::Unknown);
+        }
+        let set = tree.parent(*value);
+        let body = tree.child(function.node, "body");
+        let is_always = body == Some(tree.parent(tree.parent(set)))
+            && tree.is(tree.parent(set), "expression_statement");
+        let around = module.function_of(at.node);
+        let is_here = around == Some(function.node);
+        // It may stand further down and run before.
+        if around.is_some_and(|around| !is_here && tree.is(around, "function_declaration")) {
+            return Some(Shape::Unknown);
+        }
+        let (from, to) = tree.span(set);
+        let (place, _) = tree.span(at.node);
+        if !is_always || place < to && !is_here {
+            return Some(Shape::Unknown);
+        }
+        // In what it is set to it is still the first one, and in front of it too.
+        if place < to {
+            return (place < from && self.is_in_a_loop(at, function)).then_some(Shape::Unknown);
+        }
+        let value = At {
+            node: *value,
+            ..name
+        };
+        Some(match self.shape(value, left) {
+            Shape::Got(got) => self.after(name, got),
+            Shape::Fields(mut fields) => {
+                match self.changes_of_a_value(name) {
+                    None => fields.open = true,
+                    Some(changed) => {
+                        let changed = changed.into_iter();
+                        fields
+                            .all
+                            .extend(changed.map(|field| (field, Shape::Unknown)));
+                    }
+                }
+                Shape::Fields(fields)
+            }
+            _ => Shape::Unknown,
+        })
+    }
+
+    fn is_in_a_loop(&self, at: At, function: At) -> bool {
+        let Some(module) = self.code.program.module(at.file) else {
             return true;
+        };
+        let mut node = at.node;
+        while node != function.node && node != module.tree.root() {
+            let kind = module.tree.kind(node);
+            if kind.starts_with("for_") || matches!(kind, "while_statement" | "do_statement") {
+                return true;
+            }
+            node = module.tree.parent(node);
+        }
+        false
+    }
+
+    /// Every value that a name is given after its first one, `None` for one like `total += 1`.
+    fn set_to(&self, name: At) -> Vec<Option<NodeId>> {
+        let Some(module) = self.code.program.module(name.file) else {
+            return vec![None];
         };
         let tree = &module.tree;
         let (uses, all) = module.uses_of(tree.text(name.node), name.node, MAX_USES);
-        let is_set = |node| {
+        let set = uses.into_iter().filter_map(|node| {
             let up = tree.parent(node);
-            tree.child(up, "left") == Some(node) && tree.kind(up).ends_with("assignment_expression")
-        };
-        !all || uses.into_iter().any(is_set)
+            let is_it = tree.child(up, "left") == Some(node)
+                && tree.kind(up).ends_with("assignment_expression");
+            let is_plain = tree.is(up, "assignment_expression");
+            is_it.then(|| tree.child(up, "right").filter(|_| is_plain))
+        });
+        set.chain((!all).then_some(None)).collect()
     }
 
     /// Whether something else than a call has the function, `app.locals.say = say`, or it takes

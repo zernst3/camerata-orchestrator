@@ -10,9 +10,9 @@ use super::given;
 use super::rows::{add, Rows, SAME_ROWS};
 use super::taken::parameters;
 use super::{Fields, Shape};
-use crate::client_server::syntax::module::is_function;
+use crate::client_server::syntax::module::{is_function, Binding};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At};
+use crate::client_server::syntax::{plain_key, At, Value};
 
 /// Places that are looked at for one list.
 const MAX_PLACES: usize = 400;
@@ -54,6 +54,10 @@ enum Holds {
     /// Another one with the same rows.
     SameRows,
     Row,
+    /// A `Map` that has it under a key.
+    Map,
+    /// An object that has it under a key that is asked for: `users[id]`.
+    Table,
 }
 
 struct Kept<'a, 'c, 'p, 's> {
@@ -187,6 +191,10 @@ impl Kept<'_, '_, '_, '_> {
         }
         let (uses, all) = module.uses_of(tree.text(at.node), at.node, MAX_PLACES);
         self.is_open |= !all;
+        // The file that it stands in may change it, and so may every other one that imports it.
+        let key = module.key_of(tree.text(at.node), at.node);
+        let binding = key.and_then(|key| module.binding_at(key));
+        self.is_open |= matches!(binding, Some(Binding::Import { .. }));
         for node in uses.into_iter().chain([at.node]) {
             let up = tree.parent(node);
             if tree.is(up, "variable_declarator") && tree.child(up, "name") == Some(node) {
@@ -268,6 +276,23 @@ impl Kept<'_, '_, '_, '_> {
                 }
             }
             "subscript_expression" if is("index") => {}
+            "member_expression" if holds == Holds::Map => {
+                self.of_a_map(here(tree.parent(up)), here(up));
+            }
+            "member_expression" | "subscript_expression" if holds == Holds::Table => {
+                let outer = tree.parent(up);
+                let is_set = tree.is(outer, "assignment_expression")
+                    && tree.child(outer, "left") == Some(up);
+                let is_out = tree.text(outer).starts_with("delete ");
+                if !is_set && !is_out {
+                    self.open.push((here(up), Holds::Row));
+                }
+            }
+            "for_in_statement" if is("right") && holds == Holds::Map => {
+                self.pairs(tree.child(up, "left").map(here));
+            }
+            // `for (const id in users)`
+            "for_in_statement" if is("right") && holds == Holds::Table => {}
             "member_expression" | "subscript_expression" if holds == Holds::Row => {
                 self.field(here(up));
             }
@@ -331,6 +356,9 @@ impl Kept<'_, '_, '_, '_> {
                     Some((list, "push" | "unshift")) if holds == Holds::Row => {
                         self.other_uses(list, Holds::SameRows);
                     }
+                    Some((map, "set")) if holds == Holds::Row && self.is_a_map(map) => {
+                        self.other_uses(map, Holds::Map);
+                    }
                     _ => self.handed(at, call, holds),
                 }
             }
@@ -341,6 +369,12 @@ impl Kept<'_, '_, '_, '_> {
             // `users = []` empties it, and `users = load()` is seen where it is sent.
             "assignment_expression" if is("left") => {}
             "assignment_expression" => match tree.child(up, "left") {
+                // `users[id] = user`
+                Some(left) if holds == Holds::Row && self.table_of(here(left)).is_some() => {
+                    if let Some(table) = self.table_of(here(left)) {
+                        self.other_uses(table, Holds::Table);
+                    }
+                }
                 Some(name) => self.named(here(name), holds),
                 None => self.is_open = true,
             },
@@ -348,6 +382,10 @@ impl Kept<'_, '_, '_, '_> {
             kind if is_function(kind) => self.given_back(at, holds),
             // `{ ...note, id }` is another object with the same values.
             "spread_element" if holds == Holds::Row => {}
+            // `[...users.values()]`
+            "spread_element" if holds == Holds::SameRows && tree.is(tree.parent(up), "array") => {
+                self.open.push((here(tree.parent(up)), Holds::SameRows));
+            }
             "pair" | "object" | "spread_element" | "array" => {
                 let mut node = up;
                 while matches!(
@@ -374,6 +412,60 @@ impl Kept<'_, '_, '_, '_> {
             | "template_substitution" => {}
             _ => self.is_open = true,
         }
+    }
+
+    /// What is done with a `Map` that has it: `users.get(id)`.
+    fn of_a_map(&mut self, call: At, member: At) {
+        let code = self.look.code;
+        let tree = code.program.module(member.file).map(|module| &module.tree);
+        let name = tree.and_then(|tree| Some(tree.text(tree.child(member.node, "property")?)));
+        let is_called = code.method(call).is_some();
+        match name.unwrap_or_default() {
+            "get" if is_called => self.open.push((call, Holds::Row)),
+            "values" if is_called => self.open.push((call, Holds::SameRows)),
+            "forEach" if is_called => self.run_for_each(call, "forEach"),
+            "clear" | "delete" | "has" | "keys" | "set" | "size" => {}
+            _ => self.is_open = true,
+        }
+    }
+
+    /// `for (const [id, user] of users)`
+    fn pairs(&mut self, left: Option<At>) {
+        let second = left.and_then(|left| {
+            let tree = &self.look.code.program.module(left.file)?.tree;
+            let is_pair = tree.is(left.node, "array_pattern");
+            let node = tree.children(left.node).nth(1).filter(|_| is_pair)?;
+            Some(At { node, ..left })
+        });
+        match second {
+            Some(name) => self.named(name, Holds::Row),
+            None => self.is_open = true,
+        }
+    }
+
+    fn is_a_map(&self, at: At) -> bool {
+        let program = self.look.code.program;
+        let Value::Code(made) = program.value(at) else {
+            return false;
+        };
+        let from = self.look.code.called_from(made);
+        program.kind(made) == "new_expression"
+            && from.is_some_and(|(package, path)| {
+                package.is_empty() && matches!(path.as_slice(), ["Map" | "WeakMap"])
+            })
+    }
+
+    /// `users` of `users[id]`, when it is an object that the code writes out.
+    fn table_of(&self, place: At) -> Option<At> {
+        let tree = &self.look.code.program.module(place.file)?.tree;
+        let is_it = matches!(
+            tree.kind(place.node),
+            "subscript_expression" | "member_expression"
+        );
+        let node = tree.child(place.node, "object").filter(|_| is_it)?;
+        let table = At { node, ..place };
+        let is_name = tree.is(node, "identifier");
+        (is_name && self.look.code.object(table).is_some()).then_some(table)
     }
 
     /// `const message = { room, users }; io.emit("room", message)`
@@ -496,6 +588,25 @@ impl Kept<'_, '_, '_, '_> {
         let known = function.zip(module).zip(index);
         let known = known.filter(|((f, _), _)| is_function(code.program.kind(*f)));
         let Some(((function, module), index)) = known else {
+            let of_language = code
+                .called_from(call)
+                .filter(|(package, _)| package.is_empty());
+            let of_language = of_language.map(|(_, path)| path).unwrap_or_default();
+            match (of_language.as_slice(), holds) {
+                (["Object", "values"], Holds::Table)
+                | (["Array", "from"], Holds::List | Holds::SameRows)
+                    if given.len() == 1 =>
+                {
+                    return self.open.push((call, Holds::SameRows));
+                }
+                (["Object", "values" | "entries"], Holds::Row) => return,
+                _ => {}
+            }
+            let fields = self.look.put_in_by_a_package(call, index);
+            if let Some(fields) = fields.filter(|_| holds == Holds::Row) {
+                self.fields.extend(fields.iter().map(ToString::to_string));
+                return;
+            }
             // `Object.assign(note, { at: now() })`, `Object.assign({}, note)`
             if let Some(more) = index.and_then(|index| self.look.puts_in(call, index)) {
                 self.fields.extend(more);
@@ -535,6 +646,15 @@ impl Kept<'_, '_, '_, '_> {
         let function = At { node, ..at };
         // The function that a list runs for each row, or one that gets the message.
         if tree.is(tree.parent(node), "arguments") {
+            let call = At {
+                node: tree.parent(tree.parent(node)),
+                ..at
+            };
+            // `ids.map((id) => users[id])`
+            let is_made = code.method(call).is_some_and(|(_, name)| name == "map");
+            if is_made && holds == Holds::Row {
+                self.open.push((call, Holds::SameRows));
+            }
             return;
         }
         match code.callers_of(function) {

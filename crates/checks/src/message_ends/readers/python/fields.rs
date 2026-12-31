@@ -59,7 +59,10 @@ impl<'t> Walk<'t> {
                 _ => Shape::Unknown,
             },
             "await" => match named_children(node).as_slice() {
-                [call] => self.received((at, *call), left).unwrap_or(Shape::Unknown),
+                [call] => {
+                    let got = self.received((at, *call), left);
+                    got.unwrap_or_else(|| self.given_back_by_call((at, *call), left))
+                }
                 _ => Shape::Unknown,
             },
             "call" => {
@@ -125,7 +128,10 @@ impl<'t> Walk<'t> {
         let is_plain = of
             .up(function)
             .is_none_or(|up| up.kind() != "decorated_definition")
-            && !of.text(function).starts_with("async");
+            && (!of.text(function).starts_with("async")
+                || self.files[at]
+                    .up(call)
+                    .is_some_and(|up| up.kind() == "await"));
         let inside = descendants(function).into_iter();
         let own =
             |node: &Node<'t>| of.above(*node, &["function_definition", "lambda"]) == Some(function);
@@ -136,7 +142,7 @@ impl<'t> Walk<'t> {
         match returns.as_slice() {
             [only] if is_plain && only.kind() == "return_statement" => {
                 match named_children(*only).as_slice() {
-                    [value] => self.shape((file, *value), None, left),
+                    [value] => self.shape((file, *value), Some((at, call)), left),
                     _ => Shape::Unknown,
                 }
             }
@@ -168,6 +174,9 @@ impl<'t> Walk<'t> {
         if let Some(more) = self.named_by_caller((at, node), by, left) {
             return more;
         }
+        if let Some(shape) = self.shape_set_anew((at, node), by, left) {
+            return shape;
+        }
         // The helper around the call gets it from its caller.
         let given = by.and_then(|by| {
             let given = self.given_by_callers(at, node)?;
@@ -194,6 +203,7 @@ impl<'t> Walk<'t> {
                 }
                 // `order = order or {}`, `if isinstance(order, str): order = {...}`
                 (_, Some(_)) if self.is_set_before(at, node) => Shape::Unknown,
+                (Shape::Got(got), Some(function)) => self.after((at, node), function, got),
                 (other, _) => other,
             }
         })

@@ -196,9 +196,6 @@ fn part_of(message: &Given, gets: &Gets, got: &Got) -> Shape {
     let Some(value) = got.parameter.checked_sub(gets.own) else {
         return Shape::Unknown;
     };
-    if got.is_open {
-        return Shape::Unknown;
-    }
     let (value, fields) = match (&gets.text, got.form) {
         (None, Form::AsItCame) => (value, got.fields.as_slice()),
         // The message is the text at that place.
@@ -217,7 +214,12 @@ fn part_of(message: &Given, gets: &Gets, got: &Got) -> Shape {
             None => return Shape::Unknown,
         }
     }
-    shape.clone()
+    let mut shape = shape.clone();
+    if got.is_open {
+        // What was given is still there, and code that isn't followed may have put in more.
+        shape.may_be_changed();
+    }
+    shape
 }
 
 /// Every part of a message that comes from another one.

@@ -217,6 +217,10 @@ pub(super) struct Code<'p, 's> {
     anew: OnceCell<anew::Anew>,
     /// Whether the app gives every list something of its own.
     lists_have_more: OnceCell<bool>,
+    /// Whether the repository has a method of its own with this name.
+    own_methods: RefCell<HashMap<&'static str, bool>>,
+    /// The fields of the documents that a schema describes, by the schema.
+    pub(super) described: RefCell<HashMap<At, super::fields::Fields>>,
 }
 
 /// Every place of a name. `None` when the code doesn't show them all.
@@ -262,6 +266,8 @@ impl<'p, 's> Code<'p, 's> {
             methods: OnceCell::new(),
             anew: OnceCell::new(),
             lists_have_more: OnceCell::new(),
+            described: RefCell::default(),
+            own_methods: RefCell::default(),
         }
     }
 
@@ -662,6 +668,27 @@ impl<'p, 's> Code<'p, 's> {
         let module = self.program.module(function.file)?;
         let (start, _) = module.tree.span(function.node);
         Some(format!("{}:{start}", self.program.path(function.file)))
+    }
+
+    /// Whether the repository has a function or a method of this name.
+    pub(super) fn has_its_own(&self, method: &'static str) -> bool {
+        let mut own = self.own_methods.borrow_mut();
+        *own.entry(method).or_insert_with(|| {
+            self.program.files().any(|(_, module)| {
+                let (from, to) = module.tree.span(module.tree.root());
+                let text = module.tree.between(from, to);
+                text.match_indices(method).any(|(at, _)| {
+                    let before = text[..at].chars().next_back();
+                    let after = text[at + method.len()..].trim_start();
+                    // `insertOne(note) {`, `insertOne = `, `insertOne: `
+                    let is_called = before == Some('.') && after.starts_with('(');
+                    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+                    let is_whole = !before.is_some_and(is_part)
+                        && !text[at + method.len()..].starts_with(is_part);
+                    is_whole && !is_called && after.starts_with(['(', '=', ':', '<'])
+                })
+            })
+        })
     }
 
     /// The package a call calls, and what of it. A name that no file declares is of no package.

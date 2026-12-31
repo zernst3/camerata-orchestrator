@@ -71,14 +71,23 @@ impl<'t> Walk<'t> {
         let mut set = places.filter(|place| {
             file.scopes.around(**place, name) == scope
                 && file.up(**place).is_some_and(|up| {
-                    matches!(
-                        up.kind(),
-                        "assignment" | "named_expression" | "for_statement"
-                    ) && [
-                        up.child_by_field_name("left"),
-                        up.child_by_field_name("name"),
-                    ]
-                    .contains(&Some(**place))
+                    // `clean(m)` of `m = clean(m)` gets the one before.
+                    let is_in_it = up.kind() == "assignment"
+                        && up.start_byte() <= used.start_byte()
+                        && used.end_byte() <= up.end_byte()
+                        && file
+                            .above(up, &["for_statement", "while_statement"])
+                            .is_none();
+                    !is_in_it
+                        && matches!(
+                            up.kind(),
+                            "assignment" | "named_expression" | "for_statement"
+                        )
+                        && [
+                            up.child_by_field_name("left"),
+                            up.child_by_field_name("name"),
+                        ]
+                        .contains(&Some(**place))
                 })
         });
         set.any(|place| self.runs(at, *place, used) != Runs::After)

@@ -367,6 +367,24 @@ It stays "can't tell" when the address has neither, as with `location.host` alon
 
 Own numbers: nothing moved, neither in the two sets nor on the 63 practice apps. Hardly any of them has both ends of a plain web socket in one repository.
 
+**Round 15, first part: what a server does with a message before it goes out.** The review of marker 6 wasn't there after four hours, so this round takes the first open point of round 14. The gap was wider than that point said. Not only a message that is sent on, but every object that a server makes itself became unknown as soon as a database, a logger or a table got it. In JavaScript a message that was sent on even had a line "can't tell" for its correct fields.
+
+| Repaired | How |
+|---|---|
+| `await notes.insertOne(note)`, `logger.info(note)`, `new Note(note).save()`, `prisma.note.create({ data: note })` in front of the `emit` | 28 packages are known to leave an object as it is, some of them only with named functions. MongoDB puts in `_id`. Every other package may still put in anything. Winston, for one, counts only when the object isn't the first value, because it changes that one |
+| Code that isn't followed gets the message | The fields that the first sender gives are still known. Only a field that nobody gives is "can't tell" |
+| `m = clean(m)`, and helpers that are `async` and waited for | The name has the new value from there on, when it is set once and in every case |
+| An object that is kept in a `Map` or under a key, `users[id] = user` | What is taken out of there is followed too. A table of another file stays open |
+| A document of Mongoose, `await Note.create(...)`, `findById`, `save()`, `lean()` | Its fields are those of the schema, with `_id`, and the times when the schema asks for them. Virtual fields, plug-ins, `strict: false` and other options leave it open |
+| `Note.parse(m)` and `safeParse` of Zod | Only the fields of `z.object({ ... })` are left |
+| Python: own functions that only read the message, `insert_one`, `m = clean(m)`, `await clean(m)` | They are followed |
+
+Tried with 45 correct servers in JavaScript and 28 in Python that put the field in on a way that is hard to see. They showed ten false reports. Five came from the new rules. The other five were older: a list that another file changes, and in Python a named argument, `*[m]`, `map(...)` and a table of the file. All ten are repaired and have tests.
+
+Own numbers: in the small apps of this round 24 of 25 faults that were "can't tell" are certain now. The last one is a row that a database gives back. The two sets of planted faults are as before (43 certain, 7 "can't tell", 1 without a word, and 7, 5 and 0), and so are the 63 practice apps (17 reports, 50 lines "can't tell" on 36 apps). Nothing was gained or lost there.
+
+Still open: a row that a database gives back without a description in the code (`rows[0]` of `pg`, what Prisma gives back), a schema of a class (`@Schema()`), and an object that a class keeps (`this.notes.set(id, note)`).
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.

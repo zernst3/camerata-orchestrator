@@ -136,7 +136,7 @@ impl<'t> Walk<'t> {
         })
     }
 
-    fn functions_named(&self, name: &str) -> Vec<In<'t>> {
+    pub(super) fn functions_named(&self, name: &str) -> Vec<In<'t>> {
         let files = self.files.iter().enumerate();
         let all = files.flat_map(|(at, file)| {
             let places = file.names.get(name).into_iter().flatten();
