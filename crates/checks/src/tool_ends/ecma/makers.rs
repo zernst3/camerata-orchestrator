@@ -295,6 +295,28 @@ pub(super) fn of_options<'s>(program: &Program<'s>, options: At) -> Option<Made<
     })
 }
 
+/// The packages whose function that makes a tool gives back what it gets.
+const GIVES_BACK: &[&str] = &["ai", "@ai-sdk/provider-utils"];
+
+/// The options in `tool({ description, inputSchema })` of the package `ai`, which are the tool.
+pub(super) fn given_back(program: &Program<'_>, at: At) -> Option<At> {
+    let Value::Code(call) = program.value(at) else {
+        return None;
+    };
+    let module = program.module(call.file)?;
+    let callee = module.tree.child(call.node, "function")?;
+    let Value::Outside(outside) = program.value(At {
+        node: callee,
+        ..call
+    }) else {
+        return None;
+    };
+    let is_it = GIVES_BACK.contains(&outside.specifier) && outside.path.last() == Some(&"tool");
+    let options = module.arguments(call.node).into_iter().next();
+    let options = options.filter(|_| is_it).map(|node| At { node, ..call });
+    object(program, options?)
+}
+
 /// The function that gets the arguments, behind what is given as a tool's code. A wrapper that
 /// only calls the function it is given is looked through.
 pub(super) fn code_behind(program: &Program<'_>, at: At) -> Option<At> {

@@ -73,6 +73,28 @@ fn all_of<'s>(module: &Module<'s>, call: NodeId) -> Option<(NodeId, &'s str)> {
     matches!(of, "entries" | "keys").then_some((module.bare(*one), of))
 }
 
+/// The names in `trimmed(args, ["name", "label"])`, which say what the function takes of the object
+/// at `whole`. One that leaves them out takes the others.
+pub(super) fn beside(program: &Program<'_>, whole: At) -> Vec<String> {
+    let found = || {
+        let module = program.module(whole.file)?;
+        let tree = &module.tree;
+        let arguments = tree.parent(whole.node);
+        let call = Some(tree.parent(arguments)).filter(|_| tree.is(arguments, "arguments"))?;
+        let callee = tree.text(tree.child(call, "function")?).to_lowercase();
+        let leaves_out = ["omit", "without", "exclude", "remove", "strip"];
+        // `trimAndRemoveSpaces` leaves no name out.
+        let name = callee.rsplit('.').next()?;
+        let takes = !leaves_out.iter().any(|word| name.starts_with(word));
+        let mut others = module.arguments(call).into_iter().filter(|_| takes);
+        others.find_map(|node| {
+            let is_list = node != whole.node && tree.is(module.bare(node), "array");
+            is_list.then(|| names(program, At { node, ..whole }))?
+        })
+    };
+    found().unwrap_or_default()
+}
+
 /// The names that the code picks from the object at `whole`, when it goes through all of it there
 /// and does nothing with the others.
 pub(super) fn listed(program: &Program<'_>, whole: At) -> Option<BTreeSet<String>> {

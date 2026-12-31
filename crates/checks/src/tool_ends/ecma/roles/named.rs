@@ -155,6 +155,16 @@ impl<'p, 's> Roles<'p, 's> {
             let node = tree.child(up, "value")?;
             return self.of(At { node, ..pattern });
         }
+        // `({ input: { id, ...rest }, context }) => ..`
+        if tree.is(up, "pair_pattern") {
+            let key = tree.child(up, "key")?;
+            let key = (!tree.is(key, "computed_property_name")).then(|| tree.text(key))?;
+            let around = At {
+                node: tree.parent(up),
+                ..pattern
+            };
+            return part(&self.of_pattern(module, around)?, plain_key(key));
+        }
         let function = module.function_of(pattern.node)?;
         let index = (0..MAX_DEPTH).find(|index| {
             let own = parameter_name(module, function, *index);

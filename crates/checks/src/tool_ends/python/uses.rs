@@ -115,14 +115,15 @@ pub(super) fn files(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> BTree
         for node in tree.subtree(tree.root()).filter(|n| tree.is(*n, "call")) {
             let call = At { file, node };
             let gives = program.arguments(call).iter().any(|a| {
-                let value = At {
-                    file,
-                    node: a.value,
-                };
-                roles.of(value).is_some()
+                let has_role = |node| roles.of(At { file, node }).is_some();
+                // `make({"given": args})` gives it as well.
+                let is_put_together = matches!(tree.kind(a.value), "dictionary" | "list" | "tuple");
+                has_role(a.value) || (is_put_together && tree.subtree(a.value).any(has_role))
             });
             if gives {
-                open.extend(roles.callee(call).map(|function| function.file));
+                let functions = roles.callee(call).into_iter();
+                let functions = functions.chain(roles.choices(call).iter().copied());
+                open.extend(functions.map(|function| function.file));
             }
         }
     }

@@ -497,7 +497,14 @@ impl<'p, 's> Roles<'p, 's> {
         }
         let returns = self.program.returns(function).into_iter();
         let mut returns = returns.filter(|r| self.checks_what_it_gets(module, at, function, *r));
-        returned(returns.by_ref().filter_map(|r| self.of(r)))
+        let role = |given| match self.given_under(module, at, function, given) {
+            Some(own) => own.and_then(|own| self.of(own)),
+            None => self.of(given),
+        };
+        let role = returned(returns.by_ref().filter_map(role))?;
+        let is_of_others = matches!(role, Role::Args(_) | Role::Checked(..) | Role::Sifted)
+            && self.only_others_give(module, at, function);
+        (!is_of_others).then_some(role)
     }
 
     /// Whether the code in `node` compares the `type` of `name`, or of anything when no name is

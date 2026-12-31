@@ -122,12 +122,18 @@ pub(super) fn files(
             continue;
         };
         for call in &module.calls {
-            let gives = module
-                .arguments(*call)
-                .into_iter()
-                .any(|node| roles.of(At { file, node }).is_some());
+            let has_role = |node: &NodeId| roles.of(At { file, node: *node }).is_some();
+            // `make({ given: args })` gives it as well.
+            let gives = module.arguments(*call).into_iter().any(|node| {
+                let is_put_together = matches!(module.tree.kind(node), "object" | "array");
+                has_role(&node)
+                    || (is_put_together && module.tree.subtree(node).any(|node| has_role(&node)))
+            });
             if gives {
-                open.extend(roles.callee(At { file, node: *call }).map(|f| f.file));
+                let call = At { file, node: *call };
+                let functions = roles.callee(call).into_iter();
+                let functions = functions.chain(roles.choices(call).iter().copied());
+                open.extend(functions.map(|function| function.file));
             }
         }
     }

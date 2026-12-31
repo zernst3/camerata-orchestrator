@@ -12,14 +12,14 @@ use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
 use super::insists::insists_on_key;
 use super::keys::{named_elsewhere, of_a_loop, Named};
-use super::listed::listed;
+use super::listed::{beside, listed};
 use super::missing::{instead_of, leaves};
 use super::needs::need;
 use super::objects::{constant, members, object};
 use super::own_schema::is_of_the_tool;
 use super::refused::Refused;
 use super::roles::{Role, Roles};
-use super::schema::zod;
+use super::schema::{fields as shown_fields, shape_in_call, zod};
 use super::uses::Use;
 use super::whose::whose;
 use crate::client_server::syntax::module::Module;
@@ -387,7 +387,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let function = function.or(each);
             let choices = self.flow.roles.choices(*at);
             let function = match function {
-                None if gives && !choices.is_empty() => {
+                // `run: async () => save(args.id)`, given to a helper that many tools share.
+                None if !gives => {
+                    let own = self.chosen(choices, found);
+                    own.filter(|function| self.flow.is_inner(*function))
+                }
+                None if !choices.is_empty() => {
                     let own = self.chosen(choices, found);
                     // What gets single fields hides no other.
                     if own.is_none() && self.only(module, *at, found).is_none() {

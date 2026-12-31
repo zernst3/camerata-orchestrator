@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::class_tool::{describes_itself, of_class};
+use super::halves::Halves;
 use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
 use super::own::{self, OwnTool};
@@ -69,6 +70,7 @@ struct Reader<'p, 's> {
     /// Those without code, each with where it is made.
     pages: Vec<(usize, At)>,
     not_shown: HashSet<At>,
+    halves: Halves,
 }
 
 /// A place that gives a model its tools, and the name of the only one it gives there.
@@ -98,6 +100,7 @@ pub(super) fn read<'s>(
         given: Vec::new(),
         pages: Vec::new(),
         not_shown: HashSet::new(),
+        halves: Halves::new(program),
     };
     for (file, module) in program.files() {
         for node in module.tree.subtree(module.tree.root()) {
@@ -522,6 +525,9 @@ impl<'s> Reader<'_, 's> {
 
     /// A tool a library makes from its two ends.
     fn made(&mut self, code: At, made: Made<'s>) {
+        if self.halves.has_other(self.program, self.sets, code) {
+            return;
+        }
         // Another name says nothing about the code beside it.
         let has_code = matches!(made.code, Code::At(..));
         let otherwise = |name| otherwise(self.program, name).filter(|_| has_code);

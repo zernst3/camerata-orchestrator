@@ -64,7 +64,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
             return;
         };
         if matches!(role, Role::Args(_)) || role.is_sifted() {
-            for key in listed(program, at).into_iter().flatten() {
+            let names = listed(program, at).into_iter().flatten();
+            for key in names.chain(beside(program, at)) {
                 read(&key, Need::Copes, at);
             }
         }
@@ -103,7 +104,13 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let module = program.module(at.file).unwrap_or(module);
                 let schema = self.given_for(schema, found.start.name, MAX_FUNCTIONS);
                 let schema = self.of_name(schema, found.start.name);
+                let schema = self.of_its_wrapper(schema, &found.start).unwrap_or(schema);
                 let fields = zod(program, schema).filter(|fields| fields.whole);
+                let fields = fields.or_else(|| {
+                    // `z.object(shape)` of `wrapped(shape, code)`.
+                    let shape = self.of_its_wrapper(shape_in_call(program, schema)?, &found.start);
+                    Some(shown_fields(program, shape?)).filter(|fields| fields.whole)
+                });
                 let Some(fields) = fields else {
                     let own = self.flow.roles.own_schemas();
                     if is_of_the_tool(program, &own, schema) {
@@ -290,6 +297,28 @@ impl<'s> Runner<'_, '_, '_, 's> {
             [Some(only)] if param.path.is_empty() => self.given_for(*only, name, left),
             _ => schema,
         }
+    }
+
+    /// What the call of the wrapper around the code of the tool gives for its parameter at `at`:
+    /// `wrapped(shape, code)`.
+    fn of_its_wrapper(&self, at: At, start: &Start<'_>) -> Option<At> {
+        let Value::Param(file, param) = self.program().value(at) else {
+            return None;
+        };
+        let Value::Code(call) = self.program().value(start.within?) else {
+            return None;
+        };
+        let wrapper = At {
+            file,
+            node: param.function,
+        };
+        let is_it = self.program().callee(call) == Some(wrapper) && param.path.is_empty();
+        let arguments = self.program().module(call.file)?.arguments(call.node);
+        let given = arguments.get(param.index).filter(|_| is_it)?;
+        Some(At {
+            node: *given,
+            ..call
+        })
     }
 
     /// `schemas[name]` for one name.

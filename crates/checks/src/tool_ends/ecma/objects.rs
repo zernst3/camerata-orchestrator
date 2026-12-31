@@ -1,5 +1,6 @@
 //! What an object literal and a constant text hold.
 
+use super::makers;
 use std::collections::HashSet;
 
 use crate::client_server::syntax::module::{is_function, Module};
@@ -99,7 +100,10 @@ fn add<'s>(
             },
             "spread_element" => {
                 let from = tree.children(member).next().map(here);
-                match from.and_then(|from| self::object(program, from)) {
+                let inner = from.and_then(|from| {
+                    self::object(program, from).or_else(|| makers::given_back(program, from))
+                });
+                match inner {
                     Some(inner) => add(program, inner, left, found, seen),
                     None => found.whole = false,
                 }

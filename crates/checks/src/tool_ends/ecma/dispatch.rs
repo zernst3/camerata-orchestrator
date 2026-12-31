@@ -83,6 +83,8 @@ pub(super) fn read<'s>(
     // Tools whose code gets the arguments first, with nothing in the code that hands them over.
     let mut handed: HashSet<usize> = HashSet::new();
     let mut known: HashMap<&str, Vec<_>> = HashMap::new();
+    // The files of code that is called with `tool.handler(args)`.
+    let mut called: Vec<FileId> = Vec::new();
     for one in own {
         let given = match one.by_library {
             true => Vec::new(),
@@ -113,8 +115,9 @@ pub(super) fn read<'s>(
             }
             continue;
         }
-        if let Some(code) = function(program, one.at) {
+        if let Some(code) = code_beside(program, one.at) {
             flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
+            called.push(code.file);
             for (_, index, role) in &given {
                 roles.hand(code, *index, role.clone());
             }
@@ -132,6 +135,7 @@ pub(super) fn read<'s>(
         .filter_map(|one| Some(code_beside(program, one.at)?.file))
         .chain(roles.handlers().files())
         .chain(by_names)
+        .chain(called)
         .collect();
     let mut files = uses::files(program, roles, &own_files);
     let mut picked = Picked::default();

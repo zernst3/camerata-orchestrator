@@ -2,12 +2,14 @@
 //!
 //! Many tools and other code may use one, so what a call gives comes from what that call hands in.
 
-use super::{copies, Role, Roles, Write};
+use super::{copies, parameter_name, Role, Roles, Write};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Value};
 use crate::tool_ends::added::{Added, ANY};
-use crate::tool_ends::ecma::objects::{at_times, either, members, object, says_nothing};
+use crate::tool_ends::ecma::objects::{
+    at_times, either, members, object, pattern_of_rest, says_nothing,
+};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before};
 
 /// Steps from what a function gives back to its parameter.
@@ -45,6 +47,75 @@ impl<'s> Roles<'_, 's> {
                 role => role,
             },
         )
+    }
+
+    /// `found` in `visible({ found, id })`, for a function that takes its parameter apart and gives
+    /// that part back: `({ found, id }) => found`. The outer `None`: this is no such function. The
+    /// inner one: this call gives nothing under that name.
+    pub(super) fn given_under(
+        &self,
+        module: &Module<'s>,
+        call: At,
+        function: At,
+        given: At,
+    ) -> Option<Option<At>> {
+        let Value::Param(file, param) = self.program.value(given) else {
+            return None;
+        };
+        let [key] = param.path.as_slice() else {
+            return None;
+        };
+        if file != function.file || param.function != function.node || param.default.is_some() {
+            return None;
+        }
+        let argument = *module.arguments(call.node).get(param.index)?;
+        let argument = At {
+            node: argument,
+            ..call
+        };
+        let all = members(self.program, object(self.program, argument)?);
+        match all.get(key) {
+            Some(own) => Some(Some(own)),
+            None => all.whole.then_some(None),
+        }
+    }
+
+    /// Whether other calls hand a tool call to `function` and this one hands it none:
+    /// `shown(row)` beside `shown(args)`.
+    pub(super) fn only_others_give(&self, module: &Module<'s>, call: At, function: At) -> bool {
+        let mut open = module.arguments(call.node);
+        while let Some(node) = open.pop() {
+            let tree = &module.tree;
+            match self.of(At { node, ..call }) {
+                // Single fields of a tool call are not the arguments.
+                Some(Role::Field(..) | Role::Name) => {}
+                Some(_) => return false,
+                // `args.address.id`
+                None if matches!(
+                    tree.kind(node),
+                    "member_expression" | "subscript_expression"
+                ) => {}
+                None => open.extend(tree.children(node)),
+            }
+        }
+        let Some(module) = self.program.module(function.file) else {
+            return false;
+        };
+        let mut inside = module.tree.subtree(function.node);
+        inside.any(|node| {
+            let at = At { node, ..function };
+            module.tree.kind(node).contains("identifier")
+                && matches!(
+                    self.program.value(at),
+                    Value::Param(file, param)
+                        if file == function.file && param.function == function.node
+                )
+                // `toolCall.arguments` shows by itself what the parameter is.
+                && matches!(
+                    self.of(at),
+                    Some(Role::Args(_) | Role::Checked(..) | Role::Sifted)
+                )
+        })
     }
 
     /// Whether what `function` gives back at `given` has to do with the tool call here. One that
@@ -182,6 +253,12 @@ impl<'s> Roles<'_, 's> {
         let here = |node| At { node, ..at };
         // The places that copy the fields of the parameter one by one set nothing of their own.
         let mut copied: Vec<NodeId> = Vec::new();
+        let rest = places
+            .iter()
+            .find_map(|place| pattern_of_rest(module, *place));
+        if let Some(pattern) = rest {
+            return self.rest_of_parameter(module, here(pattern), function, left);
+        }
         let (index, mut keys) = match module.binding_at(key)? {
             Binding::Param(param) if param.function == function.node && param.path.is_empty() => {
                 (param.index, Added::default())
@@ -230,6 +307,27 @@ impl<'s> Roles<'_, 's> {
         let writes: Vec<_> = writes.iter().map(|w| (w.node, &w.keys)).collect();
         keys.settle_by(&writes, |nodes| one_runs_always(tree, nodes, function.node));
         Some((index, keys))
+    }
+
+    /// The parameter in `const { id, ...rest } = parameter` and `({ id, ...rest }) => ..`.
+    fn rest_of_parameter(
+        &self,
+        module: &Module<'s>,
+        pattern: At,
+        function: At,
+        left: usize,
+    ) -> Given<'s> {
+        let tree = &module.tree;
+        let up = tree.parent(pattern.node);
+        if tree.is(up, "variable_declarator") {
+            let node = tree.child(up, "value")?;
+            return self.parameter_at(At { node, ..pattern }, function, left);
+        }
+        let index = (0..MAX_HELPER_STEPS).find(|index| {
+            let own = parameter_name(module, function.node, *index);
+            own.is_some_and(|(_, own)| own == pattern.node)
+        })?;
+        Some((index, Added::default()))
     }
 
     /// `{ ...parameter, limit: 10 }`.

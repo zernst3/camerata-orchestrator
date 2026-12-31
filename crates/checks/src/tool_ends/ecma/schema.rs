@@ -145,6 +145,21 @@ fn made_of(program: &Program<'_>, call: At, returned: At) -> Option<At> {
     None
 }
 
+/// The shape in `z.object(shape)`.
+pub(super) fn shape_in_call(program: &Program<'_>, schema: At) -> Option<At> {
+    let Value::Code(call) = program.value(schema) else {
+        return None;
+    };
+    let (on, method) = method(program, call)?;
+    let is_it = matches!(method, "object" | "strictObject") && is_zod_value(program, on);
+    let arguments = program.module(call.file)?.arguments(call.node);
+    let shape = arguments.first().filter(|_| is_it)?;
+    Some(At {
+        node: *shape,
+        ..call
+    })
+}
+
 /// The fields of `search.inputSchema`, where `search` is a tool that a library made, or that a
 /// function of the repository gives back.
 fn of_a_tool(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
