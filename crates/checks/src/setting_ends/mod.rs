@@ -55,6 +55,7 @@ mod example_file;
 mod file_names;
 mod first_places;
 pub mod form;
+mod handed_on;
 mod images;
 pub(crate) mod installed;
 mod left_over;
@@ -155,6 +156,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     ends.sets = sets;
     ends.of_the_system = of_others;
     mentions::read(repo.files, &packages, &mut ends);
+    handed_on::read(repo.files, &mut ends);
     whole_ends::read(repo.files, &mut ends);
     longer_names(&mut ends);
     by_word::read(repo.files, &packages, &mut ends);

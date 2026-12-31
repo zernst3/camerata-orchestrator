@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use super::example_file::at;
 use super::form::{Ends, Kind, Near, Need, Read, Set, SettingName};
-use super::names::near;
+use super::names::{is_in_the_middle, near};
+use super::prose::Prose;
 use crate::client_server::server::packages::Packages;
 use crate::ends_files::may_hold_code;
 use crate::extract::resolver::directory_of;
@@ -65,6 +66,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let mut like_a_word = BTreeSet::new();
     for (path, text) in files.iter().filter(|(path, _)| is_of_the_app(path)) {
         crate::ends_stop::look_now();
+        let mut prose = None;
         for (line, i) in text.lines().zip(1..) {
             let start = line.trim_start();
             if ["//", "#", "*", "/*", "--"]
@@ -82,6 +84,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 if is_named() || read.contains(word) || looked_at.contains(word) || is_part(word) {
                     continue;
                 }
+                if is_given_to_another(line, word) {
+                    continue;
+                }
                 looked_at.insert(word);
                 let is_like = |name: &&str| {
                     // A page and a file that starts the app name settings of others too.
@@ -89,7 +94,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                         true => Near::Similar,
                         false => Near::Spelling,
                     };
-                    near(word, name).is_some_and(|n| n <= most)
+                    !is_in_the_middle(word, name) && near(word, name).is_some_and(|n| n <= most)
                 };
                 if !unused.iter().any(is_like) && !is_slip_of_an_example(word) {
                     let like = unused
@@ -101,6 +106,12 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 let Some(name) = SettingName::read(word) else {
                     continue;
                 };
+                let is_python = path.ends_with(".py");
+                let prose = prose.get_or_insert_with(|| Prose::of(text, is_python));
+                if prose.is_never_run(word.as_ptr() as usize - text.as_ptr() as usize) {
+                    looked_at.remove(word);
+                    continue;
+                }
                 found.push(Read {
                     name,
                     need: Need::CanDoWithout,
@@ -112,6 +123,19 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     }
     ends.reads.extend(found);
     ends.like_a_word = like_a_word;
+}
+
+/// Whether the code gives the setting to a program that it starts: `{"name": "PROXY_URL", "value": a}`.
+fn is_given_to_another(line: &str, word: &str) -> bool {
+    let (before, after) = line.split_at(word.as_ptr() as usize - line.as_ptr() as usize);
+    let quotes = ['"', '\'', '`', ' '];
+    let before = before.trim_end_matches(quotes).strip_suffix(':');
+    let is_name = before.is_some_and(|b| b.trim_end_matches(quotes).ends_with("name"));
+    let after = after[word.len()..].trim_start_matches(quotes);
+    let next = after
+        .strip_prefix(',')
+        .map(|a| a.trim_start_matches(quotes));
+    is_name && next.is_some_and(|next| next.starts_with("value"))
 }
 
 /// Whether the file is code that runs with the app, and no example or tool beside it.

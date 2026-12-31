@@ -63,6 +63,13 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     (has_more && holds_all).then_some(Near::Similar)
 }
 
+/// Whether one has words more on both sides: `ACCESS_TOKEN` and `JWT_ACCESS_TOKEN_LIFETIME`, which says
+/// how long a token is good.
+pub(super) fn is_in_the_middle(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    long.contains(&format!("_{short}_"))
+}
+
 /// Whether the names have the same words, and only their order differs.
 pub(super) fn is_other_order(a: &str, b: &str) -> bool {
     let words = |name: &str| {

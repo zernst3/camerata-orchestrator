@@ -163,6 +163,11 @@ pub struct Ends {
     /// Names that only one file has, which reads them, each with a setting of other files that is nearly
     /// the same.
     pub lone: BTreeSet<(SettingName, SettingName)>,
+    /// `A: ${B}` in a file that starts something: the name that gets a value, and the one it is taken
+    /// from.
+    pub handed_on: BTreeSet<(SettingName, SettingName)>,
+    /// What a program stops without and a comment of the same file tells to set.
+    pub told_in_code: BTreeSet<SettingName>,
     /// Names that only the code has which asks for them, each with the one name of an example that nothing
     /// uses and that differs in one word.
     pub but_one_word: BTreeSet<(SettingName, SettingName)>,

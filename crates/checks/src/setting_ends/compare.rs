@@ -14,7 +14,7 @@ use super::images::lies_in;
 use super::left_over::other_half;
 use super::lone_reads;
 use super::mentions::is_for_a_try;
-use super::names::{is_other_order, is_plural, near};
+use super::names::{is_in_the_middle, is_other_order, is_plural, near};
 use super::started::{is_of_a_tool, top};
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
@@ -710,6 +710,7 @@ impl<'e> Look<'e> {
         let is_doubtful = is_for_a_tool
             || is_of_another
             || is_far_on_a_page(near, name, set)
+            || is_in_the_middle(name.as_str(), set.name.as_str())
             || (near >= Near::Similar && starts_the_app(set) && is_of_a_tool(set.name.as_str()))
             || self.has_foreign_start(name, set)
             || (near == Near::Similar && self.is_of_a_family(name, set));
@@ -769,7 +770,7 @@ impl<'e> Look<'e> {
                     || is_other_order
                     || !self.ends.on_pages.contains(name))
                 && (is_started || is_typo || !is_named_there);
-            is_beside.then_some((near, *set))
+            (is_beside && !self.is_handed_on(name, set)).then_some((near, *set))
         });
         let fits: Vec<(Near, &'e Set)> = fits.collect();
         let (first, set) = *fits.iter().min_by_key(|(near, _)| *near)?;
@@ -781,6 +782,13 @@ impl<'e> Look<'e> {
         let is_only = fits.all(|(_, other)| other.name == set.name)
             && !self.ends.reads.iter().any(|r| is_other(&r.name));
         is_only.then_some((first, set))
+    }
+
+    /// Whether a file gives one of the two the value of the other, so that both are meant.
+    fn is_handed_on(&self, name: &SettingName, set: &Set) -> bool {
+        let all = &self.ends.handed_on;
+        let (one, other) = (name.clone(), set.name.clone());
+        all.contains(&(one.clone(), other.clone())) || all.contains(&(other, one))
     }
 
     /// The name in the example that is like `name` and that the code has too: it reads both, or it
@@ -1000,7 +1008,8 @@ impl<'e> Look<'e> {
         let to_start = need == Some(Need::ToStart);
         let is_sure = to_start || (need.is_some() && self.complete.contains(unit));
         // Who sets up the app reads the page.
-        let is_told = self.ends.on_pages.contains(name);
+        let ends = self.ends;
+        let is_told = ends.on_pages.contains(name) || ends.told_in_code.contains(name);
         if !has_example || !is_sure || is_told {
             Outcome::Not(Why::StopsSomewhere, None)
         } else if !self.files_whole {
@@ -1032,7 +1041,7 @@ impl<'e> Look<'e> {
                 Kind::PageLine => !self.ends.on_pages.contains(name),
                 kind => kind != Kind::StartedToo,
             })
-            .filter(|s| !self.ends.asked_by_tests.contains(&s.name))
+            .filter(|s| !self.ends.asked_by_tests.contains(&s.name) && !self.is_handed_on(name, s))
             // `PIP_NO_CACHE_DIR` is for `pip`, whatever the code calls its own setting.
             .filter(|s| !is_for_a_tool(name, s) && !self.is_only_for_a_tool(name, s))
         {
