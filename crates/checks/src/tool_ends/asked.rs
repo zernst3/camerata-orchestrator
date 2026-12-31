@@ -51,7 +51,8 @@ pub(super) fn is_asked(tree: &Syntax<'_>, value: NodeId) -> bool {
                             | "attribute"
                             | "call_expression"
                             | "call"
-                    )
+                            | "binary_operator"
+                    ) || is_a_sum(tree, node)
                 };
                 if is_same && tree.children(up).any(|o| o != node && is_code(o)) {
                     return false;
@@ -82,6 +83,12 @@ pub(super) fn is_asked(tree: &Syntax<'_>, value: NodeId) -> bool {
         node = up;
     }
     false
+}
+
+/// `one.line + 1`.
+fn is_a_sum(tree: &Syntax<'_>, node: NodeId) -> bool {
+    let operator = tree.child(node, "operator").map_or("", |o| tree.text(o));
+    tree.is(node, "binary_expression") && matches!(operator, "+" | "-" | "*" | "/" | "%")
 }
 
 /// Whether a list keeps the tools it was written with, as far as the uses of its name in one file

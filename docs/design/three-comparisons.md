@@ -281,7 +281,7 @@ The three that failed ran as `root`, with that user's home folder: two in `clien
 - **An estimate.** The five cost nothing today, so the estimate has no line for them. A second look would need one.
 - **Generated files** are given to these comparisons too. In the app and database comparison, queries in generated files are left out. Whether that is better here should be seen on real apps.
 - **From the review, still open:**
-  - AI tools: fields inside a field are not compared, and no line says so. `const { order_id, ...rest } = args`, a tool of the provider beside a function, and the `ai` package with `tool({ execute })` still give "can't tell" or "not read".
+  - AI tools: fields inside a field are compared one step deep since round 9 (section 13), deeper ones are not. `const { order_id, ...rest } = args`, a tool of the provider beside a function, and the `ai` package with `tool({ execute })` still give "can't tell" or "not read".
   - Messages: `map.get(job.name)` with a `new Map([...])`, `Object.entries(handlers).forEach(([name, handle]) => socket.on(name, handle))`, a worker file given with `path.join(__dirname, "proc.js")` and a workspace package without `main` are "can't tell", although the code shows them.
   - Messages: a new language has to be added inside each library's reader.
   - Schedules: a Hono route mounted with `app.route("/jobs", jobs)` is not followed. Only `vercel.json` gives schedules, and `read` calls it directly, so a second source needs a small change there.
@@ -463,6 +463,42 @@ An app of 85,000 lines takes 1.2 seconds, and took 0.9 before round 1. The large
 
 - **Steps that rename some fields.** That another field keeps its name counted as proof that no step renames. For a list or a function it is none. Now each step says what it does to a name: puts something in front, swaps one part for another, goes by a list, or is not understood. The list is looked for: written out in the code, given back by a function, or in a data file that is there (`.csv`, `.tsv` and `.txt` too). A list that is shown and does not have the name leaves the report certain. One that is not shown, and a function that is not read, leave the tool "can't tell". The same for the names of tools. No result on the practice apps changed.
 
+**What round 9 reads now.** Everything since the last review, measured on 54 real apps instead of 17. All were cloned outside this repository, and faults were planted in copies by a small program: it renames a field, lets the model leave one out, changes an allowed value, renames a field inside a field, or renames the tool, one fault at a time and at most 14 for each app.
+
+- **Fields inside a field**, one step deep: `z.object`, JSON schemas and Python classes. Deeper ones are not compared.
+- **A field the model may leave out and the code uses all the same** is a fault for certain, unless the code asks somewhere whether it is there. When a check refuses the call without the field, a person decides, because the model gets an answer and can try again.
+- **Texts and kinds of values that the code refuses**, also when the check is written by hand.
+- **A tool under another name.** When the code gives up at a name it doesn't know (`default: throw`, `if not tool: return error`), a renamed tool is a fault for certain, whoever else gets a copy of the call: a wrapper that logs, a web route, a kept message. Otherwise it stays "can't tell".
+- **`tool_choice` that names a tool which isn't in the list beside it** is a fault for certain, if the list is shown in full and gets nothing more later.
+- **Wrappers and shared helpers.** What a wrapper does with a field of its own (`args.requestId`) counts for all its tools, and what a helper checks for one tool counts for that tool only. A tool without fields is compared once no code of its own reads one.
+- **Two schemas for one tool.** Where a function of the app tells the model one schema and checks the arguments with another, the model's is compared, with the defaults of the other.
+- **What a model is told in the text only**, in Python: a docstring that lists a parameter which the function doesn't have is a note.
+
+| 54 unchanged apps, 42 of them with tools besides app 35 below | Result |
+| --- | --- |
+| Tools described | 2,116, both ends agree for 1,604 |
+| Certain reports | 0 |
+| For a person | 3, each looked at and a real difference |
+| "Can't tell", without app 35 | 165, 3.1 for each of 53 apps. 30 of the 53 have fewer than two |
+| of these: the arguments go straight into a network call | 33, 24 of them in one app |
+| "Can't tell" in app 35, whose style is not read | 229 |
+
+**The third point of the bar (fewer than two for each app) is not reached.** The two ways out are in section 15, points 6 and 7. The rest are single causes: no other one stands for more than nine tools.
+
+| Planted by the program | Three runs earlier | Now |
+| --- | --- | --- |
+| Faults | 260 | 249 |
+| Certain | 177 | 223 (90 %) |
+| For a person | not counted apart | 5 |
+| "Can't tell" or a note | not counted apart | 20 |
+| Passed over | not counted apart | 1, certain since |
+
+The runs do not hold quite the same faults: at most 14 are taken evenly from each app's list, and the list changes with what is read. At least four faults of the earlier run and three of this one were planted in the wrong place by the program (in a text, in an answer). The three are left out here.
+
+A further set of 37 faults written by hand, the hard forms of the reviews: 31 certain, 6 "can't tell" or a note, none passed over.
+
+**What it does not read.** Fields two steps deep. A field that is compared with something and has no type, when the model may leave it out (`one.line === line` finds nothing then, which may be meant). A description that allows a value more than a `switch` without `default` knows. A function looked up in a table by a field (`T[args.kind](..)`) that has no entry for one of the allowed values.
+
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 
 The first review planted six faults in stored data and none was reported: four were a note among many, two were passed over without a word (`usable-ai-tools-0.md`, causes 6 and 7). So the count became a comparison of cookies, `localStorage` and `sessionStorage`. The switch keeps its name and stays off.
@@ -526,3 +562,6 @@ The third note of round 3 is a renamed field that the code can do without: it lo
    Also from round 3: "Their other end is only a key with a part that the code does not show: ...".
 4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." Where a step renames every field, a tool is "can't tell" (round 6). What it could still get wrong: a package that renames fields. That was not met in the practice apps. New in round 7: "Not read: the code a server runs its tools with, in ...".
 5. **A renamed field that the code can do without** (`saved.size ?? 12`) loses what the person had stored, without any error. (A) It stays "Worth knowing", as now. (B) It becomes a question for a person when a field of the same value is written and nothing reads it. By the reviewer's count B shows a person two more of 21 faults and one correct app. I kept A, because it accuses nobody and still says it.
+6. **Tools that hand all their arguments straight to a network call** (`client.post("/run", args)`). Nothing in the code says which fields the other side reads. (A) They stay "can't tell", as now: 3.1 for each practice app, above the bar of two. (B) They count as "handed to a service" in the coverage line, with their number and the first place: 2.5 for each app. With A such a tool gets the same line whether it has a fault or not. With B it has only the count. I kept A, because it hides nothing.
+7. **One practice app (app 35) describes its tools in groups and runs them by a name put together from two parts** (`runtime[apiName](args)`). 229 of its tools are "can't tell". (A) A reader for this one style. (B) It stays as it is. I kept B: it was seen in no other of the 54 apps. It is left out of the average above and named here, so that nobody takes the average for all apps.
+8. **New sentences for the operator, none for clients** (round 9): "`x` ... as if it were always there. Its description ... lets the model leave it out."; "The code asks for a tool `x` in .... The model gets no tool of that name in ..., but `y`."; "may be one field under two names"; "gives up when `x` is false"; "the code refuses the call without `x`"; "another name that a tool may get while the app runs"; "the code leaves out `v` in `x`, which the description does not allow"; "its text lists `x` as a parameter ...".
