@@ -11,7 +11,7 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::tool_ends::added::{Added, ANY};
 use crate::tool_ends::order::Before;
-use crate::tool_ends::words::may_handle_calls;
+use crate::tool_ends::words::{is_parsing, may_handle_calls};
 
 pub(super) struct Carrier<'s> {
     /// The key that holds the name, and the one that holds the arguments.
@@ -102,6 +102,7 @@ impl<'s> Roles<'_, 's> {
                         Some(Role::Args(more)) => more,
                         // Parsed, or checked, and nothing more.
                         Some(_) => continue,
+                        None if self.sets_no_field(module, At { file, node }) => continue,
                         None => {
                             let mut any = Added::default();
                             any.set(ANY, false);
@@ -133,6 +134,46 @@ impl<'s> Roles<'_, 's> {
                 }
             }
         }
+    }
+
+    /// Whether a value that takes the place of the arguments brings no field of its own: a plain
+    /// text, or a text that is parsed, `call.params = parsedJson(call.params)`.
+    fn sets_no_field(&self, module: &Module<'s>, value: At) -> bool {
+        let tree = &module.tree;
+        let node = module.bare(value.node);
+        match tree.kind(node) {
+            "string" | "null" | "undefined" => true,
+            "call_expression" => {
+                let callee = tree.child(node, "function");
+                callee.is_some_and(|callee| is_parsing(tree.text(callee)))
+                    && self
+                        .callee(At { node, ..value })
+                        .is_none_or(|function| self.only_parses(function))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the body of a function writes no key and calls no function of the repository.
+    fn only_parses(&self, function: At) -> bool {
+        let Some(module) = self.program.module(function.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        tree.subtree(function.node).all(|node| {
+            let at = At { node, ..function };
+            match tree.kind(node) {
+                "object" => tree.children(node).next().is_none(),
+                "assignment_expression" | "augmented_assignment_expression" => tree
+                    .child(node, "left")
+                    .is_some_and(|left| tree.is(left, "identifier")),
+                "call_expression" => {
+                    let callee = tree.child(node, "function").map_or("", |c| tree.text(c));
+                    callee != "Object.assign" && self.callee(at).is_none()
+                }
+                _ => true,
+            }
+        })
     }
 
     /// Whether the value at `at` is one of the objects `made`, or a parameter that some caller

@@ -336,6 +336,16 @@ pub(super) fn names_a_field(pattern: &str) -> bool {
         || parts.any(|part| part.chars().next().is_some_and(char::is_alphabetic))
 }
 
+/// Whether a function reads JSON out of a text, by its name: `JSON.parse`, `safeJsonParse`,
+/// `json.loads`.
+pub(super) fn is_parsing(callee: &str) -> bool {
+    let name = callee.to_lowercase();
+    name.contains("json")
+        && ["parse", "load", "decode"]
+            .iter()
+            .any(|word| name.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

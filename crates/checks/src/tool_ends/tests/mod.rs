@@ -65,6 +65,7 @@ mod order;
 mod other_callers;
 mod own_ecma;
 mod own_python;
+mod parsed_in_place;
 mod parsed_results;
 mod parts_at_times;
 mod passed;

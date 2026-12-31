@@ -11,6 +11,10 @@ use crate::extract::{ecma_walk, python};
 const MAX_NAMES: usize = 6;
 /// Functions of packages and apps that rename every key.
 const RENAMERS: &[&str] = &["mapKeys", "renameKeys", "rename_keys"];
+/// Things whose names are no fields of a description: `made.files`, `reply.headers`.
+const OTHER_THINGS: &[&str] = &[
+    "files", "headers", "cookies", "env", "labels", "tags", "styles", "assets", "metrics",
+];
 
 /// A cheap look before a file is parsed.
 pub(super) fn may_have_steps(source: &str) -> bool {
@@ -46,7 +50,7 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
             reader.renames((node, &around))
         };
         let of_name = of_name || step.is_some() && reader.moves_a_tool((node, &around));
-        if let Some((from, rule)) = step {
+        if let Some((from, rule)) = step.filter(|(from, _)| of_name || !is_of_other_things(from)) {
             let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
             let function = reader.function_of(&around);
             found.push(Step {
@@ -70,6 +74,15 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
     }
     found.sort_by_key(|step| step.at);
     found
+}
+
+/// Whether the values come from a part of something that holds no fields:
+/// `Object.entries(made.files)`.
+fn is_of_other_things(from: &str) -> bool {
+    let path = from.trim_end_matches(".items()").trim_end_matches(')');
+    let is_part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let start = path.trim_end_matches(is_part).len();
+    path[..start].ends_with('.') && OTHER_THINGS.contains(&&path[start..])
 }
 
 /// A node and all that it stands in, the outermost first.
@@ -233,6 +246,7 @@ impl<'s> Reader<'s> {
                 _ => (None, None),
             };
             let old = old.filter(|old| popped.is_some() || !self.is_written_out(*old));
+            let old = old.filter(|old| !self.is_a_position(at.1, *old));
             if let Some(old) = old.filter(|old| self.plain(*old) != new) {
                 let from = self.text(from?);
                 return Some((from, self.rule(at, key, &self.plain(old), from)));
@@ -413,6 +427,50 @@ impl<'s> Reader<'s> {
             }
         }
         found
+    }
+
+    /// Whether a name counts the items of a list: `files.forEach((file, at) => ..)`,
+    /// `for at, file in enumerate(files)`, `for (let at = 0; ..)`.
+    fn is_a_position(&self, around: &[Node<'_>], name: Node<'_>) -> bool {
+        if name.kind() != "identifier" {
+            return false;
+        }
+        let name = self.text(name);
+        let is_it = |node: Option<Node<'_>>| node.is_some_and(|node| self.text(node) == name);
+        around.iter().enumerate().any(|(at, up)| match up.kind() {
+            "arrow_function" | "function_expression" => {
+                let second = up
+                    .child_by_field_name("parameters")
+                    .and_then(|all| all.named_child(1));
+                let second = second.map(|one| one.child_by_field_name("pattern").unwrap_or(one));
+                let call = at.checked_sub(2).and_then(|call| around.get(call));
+                let callee = call.and_then(|call| call.child_by_field_name("function"));
+                let method = callee.and_then(|callee| callee.child_by_field_name("property"));
+                let is_for_each = method.is_some_and(|method| {
+                    matches!(self.text(method), "forEach" | "map" | "flatMap" | "filter")
+                });
+                is_for_each && is_it(second)
+            }
+            "for_statement" => {
+                let over = up.child_by_field_name("right").map(|over| self.text(over));
+                let is_counted = over.is_some_and(|over| {
+                    over.starts_with("enumerate(") || over.starts_with("range(")
+                });
+                let left = up.child_by_field_name("left");
+                let first = left.map(|left| match left.kind() {
+                    "pattern_list" | "tuple_pattern" => left.named_child(0).unwrap_or(left),
+                    _ => left,
+                });
+                let starts = up.child_by_field_name("initializer");
+                let starts = starts.and_then(|line| line.named_child(0)).filter(|made| {
+                    let value = made.child_by_field_name("value");
+                    value.is_some_and(|value| value.kind() == "number")
+                });
+                is_counted && is_it(first)
+                    || is_it(starts.and_then(|made| made.child_by_field_name("name")))
+            }
+            _ => false,
+        })
     }
 
     /// `for key, value in props.items()`, `for (const [key, value] of Object.entries(props))`

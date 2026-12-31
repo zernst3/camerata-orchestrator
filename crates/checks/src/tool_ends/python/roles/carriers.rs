@@ -4,10 +4,12 @@ use std::rc::Rc;
 
 use super::super::makers::fields_in_order;
 use super::{Role, Roles, MAX_ADDING};
+use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Star, Value};
 use crate::tool_ends::added::{Added, ANY};
 use crate::tool_ends::order::Before;
+use crate::tool_ends::words::is_parsing;
 
 /// A class whose objects keep a tool call: `ToolCall(name=block.name, args=block.input)`.
 pub(super) struct Carrier<'s> {
@@ -145,6 +147,7 @@ impl<'s> Roles<'_, 's> {
                     Some(node) => match self.of(At { file, node }) {
                         Some(Role::Args(more)) => more,
                         Some(_) => continue,
+                        None if self.sets_no_field(tree, At { file, node }) => continue,
                         None => {
                             let mut any = Added::default();
                             any.set(ANY.to_string(), false);
@@ -156,6 +159,44 @@ impl<'s> Roles<'_, 's> {
                 added.write(Before::Maybe, &more);
             }
         }
+    }
+
+    /// Whether a value that takes the place of the arguments brings no field of its own: a plain
+    /// text, or a text that is parsed, `call.params = parsed_json(call.params)`.
+    fn sets_no_field(&self, tree: &Syntax<'_>, value: At) -> bool {
+        match tree.kind(value.node) {
+            "string" | "none" => true,
+            "call" => {
+                let callee = tree.child(value.node, "function");
+                callee.is_some_and(|callee| is_parsing(tree.text(callee)))
+                    && self
+                        .callee(value)
+                        .is_none_or(|function| self.only_parses(function))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the body of a function writes no key and calls no function of the repository.
+    fn only_parses(&self, function: At) -> bool {
+        let Some(tree) = self.program.tree(function.file) else {
+            return false;
+        };
+        tree.subtree(function.node).all(|node| {
+            let at = At { node, ..function };
+            match tree.kind(node) {
+                "dictionary" => tree.children(node).next().is_none(),
+                "dictionary_comprehension" => false,
+                "assignment" | "augmented_assignment" => tree
+                    .child(node, "left")
+                    .is_some_and(|left| tree.is(left, "identifier")),
+                "call" => {
+                    let callee = tree.child(node, "function").map_or("", |c| tree.text(c));
+                    callee != "dict" && !callee.ends_with(".update") && self.callee(at).is_none()
+                }
+                _ => true,
+            }
+        })
     }
 
     fn carrier(&self, call: At) -> Option<Carrier<'s>> {

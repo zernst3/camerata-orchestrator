@@ -429,7 +429,20 @@ fn required_set(source: &str) -> Option<usize> {
                 .unwrap_or_default(),
             _ => return false,
         };
-        is_set(after)
+        is_set(after) && !says_the_same(after)
     });
     at.map(|(at, _)| at)
+}
+
+/// `= other.required`, `= true`: what stood there before, or a word about one field alone.
+fn says_the_same(after: &str) -> bool {
+    let value = after.trim_start().trim_start_matches('=').trim_start();
+    let part = |c: char| !(c.is_alphanumeric() || "_$.?[]\"'!".contains(c));
+    let end = value.find(part).unwrap_or(value.len());
+    let is_end = !value[end..].trim_start().starts_with(['(', '+', '|', '&']);
+    let value = value[..end].trim_end_matches(['!', '.']);
+    let is_copy = [".required", "[\"required\"]", "['required']"]
+        .iter()
+        .any(|word| value.ends_with(word));
+    is_end && (is_copy || matches!(value, "true" | "false" | "True" | "False"))
 }
