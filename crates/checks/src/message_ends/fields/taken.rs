@@ -117,6 +117,45 @@ pub(in crate::message_ends) fn changes_first(
     Some(found)
 }
 
+/// Whether a function sets a field of one of its values from the value `first` on. What it hands
+/// them to isn't followed.
+pub(in crate::message_ends) fn sets_a_field(
+    code: &Code<'_, '_>,
+    handler: At,
+    first: usize,
+) -> bool {
+    let function = code.function(handler);
+    let module = function.and_then(|function| code.program.module(function.file));
+    let (Some(function), Some(module)) = (function, module) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let own = first + code.bound(handler).unwrap_or(0);
+    let values = parameters(module, function.node).into_iter().skip(own);
+    let names = values.flat_map(|value| tree.subtree(value));
+    let names = names.filter(|node| tree.is(*node, "identifier"));
+    let names: HashSet<&str> = names.map(|name| tree.text(name)).collect();
+    tree.subtree(function.node).any(|node| {
+        let of_it = match tree.kind(node) {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                let left = tree.child(node, "left");
+                left.filter(|left| !tree.is(*left, "identifier"))
+            }
+            "call_expression" => {
+                let called = tree.child(node, "function").map_or("", |f| tree.text(f));
+                let first = module.arguments(node).first().copied();
+                first.filter(|_| called == "Object.assign")
+            }
+            _ => None,
+        };
+        let root = of_it.and_then(|of_it| {
+            let mut inner = tree.subtree(of_it);
+            inner.find(|node| tree.is(*node, "identifier"))
+        });
+        root.is_some_and(|root| names.contains(tree.text(root)))
+    })
+}
+
 pub(in crate::message_ends) fn parameters(module: &Module<'_>, function: NodeId) -> Vec<NodeId> {
     let tree = &module.tree;
     if let Some(one) = tree.child(function, "parameter") {

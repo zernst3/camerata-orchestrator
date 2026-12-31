@@ -24,7 +24,7 @@ fn ends_without(module: &Module<'_>, asked: NodeId) -> Option<bool> {
     is_whole_body.then_some(())?;
     let mut names: HashSet<&str> = HashSet::new();
     for parameter in parameters(module, function) {
-        names.extend(names_in(module, parameter));
+        names.extend(names_made(module, parameter));
     }
     let lines: Vec<NodeId> = tree
         .children(body)
@@ -39,7 +39,7 @@ fn ends_without(module: &Module<'_>, asked: NodeId) -> Option<bool> {
         ) {
             let made = tree.children(*line);
             let made = made.filter_map(|made| tree.child(made, "name"));
-            names.extend(made.flat_map(|name| names_in(module, name)));
+            names.extend(made.flat_map(|name| names_made(module, name)));
         }
     }
     let root = tree
@@ -149,7 +149,7 @@ fn is_told(module: &Module<'_>, node: NodeId) -> bool {
     }
     let called = tree.child(node, "function").map_or("", |f| tree.text(f));
     let given = tree.child(node, "arguments").map_or("", |a| tree.text(a));
-    is_log(called) || tells_what_is_wrong(given)
+    writes_down(called) || tells_what_is_wrong(given)
 }
 
 /// Whether what is answered says that something is wrong.
@@ -175,7 +175,7 @@ fn does_nothing(module: &Module<'_>, line: NodeId, names: &HashSet<&str>) -> boo
     let tree = &module.tree;
     let gets_it = |call: NodeId| {
         let called = tree.child(call, "function").map_or("", |f| tree.text(f));
-        !is_log(called)
+        !writes_down(called)
             && called != "JSON.parse"
             && names_in(module, call).any(|name| names.contains(name))
     };
@@ -192,7 +192,7 @@ fn does_nothing(module: &Module<'_>, line: NodeId, names: &HashSet<&str>) -> boo
         }),
         "expression_statement" => tree.children(line).all(|what| {
             let called = tree.child(what, "function").map_or("", |f| tree.text(f));
-            tree.is(what, "string") || is_log(called)
+            tree.is(what, "string") || writes_down(called)
         }),
         "if_statement" => {
             let is_quiet = tree.child(line, "condition").is_some_and(|condition| {
@@ -210,6 +210,30 @@ fn does_nothing(module: &Module<'_>, line: NodeId, names: &HashSet<&str>) -> boo
         }
         _ => false,
     }
+}
+
+/// `log.info(order)`, `console.table(order)`
+fn writes_down(called: &str) -> bool {
+    is_log(called) || called.starts_with("console.")
+}
+
+/// The names that a pattern makes, without those that have a value of their own when the message
+/// has none: `{ id = 1 }`.
+fn names_made<'m>(module: &'m Module<'_>, pattern: NodeId) -> impl Iterator<Item = &'m str> {
+    let tree = &module.tree;
+    let all = tree.subtree(pattern).filter(move |node| {
+        let up = tree.parent(*node);
+        let has_its_own = matches!(
+            tree.kind(up),
+            "assignment_pattern" | "object_assignment_pattern"
+        );
+        !(has_its_own && *node != pattern)
+            && matches!(
+                tree.kind(*node),
+                "identifier" | "shorthand_property_identifier_pattern"
+            )
+    });
+    all.map(move |node| tree.text(node))
 }
 
 fn names_in<'m>(module: &'m Module<'_>, node: NodeId) -> impl Iterator<Item = &'m str> {

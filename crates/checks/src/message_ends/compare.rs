@@ -340,7 +340,21 @@ fn parts(
             bodies.into_iter().map(|body| (*at, body))
         });
         let (senders, bodies): (Vec<usize>, Vec<&Body>) = ways.unzip();
-        let held = hold(taken, &bodies, is_whole);
+        // A second receiver handles what this one leaves without having done anything.
+        let is_alone = taken.gives_up.is_empty()
+            || !senders.iter().any(|sender| {
+                let others = index.other_ends(&lists.ends[*sender]);
+                let mut others = others.iter().map(|(at, _)| &lists.ends[*at]);
+                others.any(|other| (&other.repo, &other.place) != (&end.repo, &end.place))
+            });
+        let held = match is_alone {
+            true => hold(taken, &bodies, is_whole),
+            false => {
+                let gives_up = Default::default();
+                let taken = taken.clone();
+                hold(&Taken { gives_up, ..taken }, &bodies, is_whole)
+            }
+        };
         let is_type = end.road.is_type_of_an_event();
         for part in held.parts {
             let is_new = said.insert((&end.repo, part.path.clone(), part.read.clone()));

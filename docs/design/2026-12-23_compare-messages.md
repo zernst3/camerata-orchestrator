@@ -390,9 +390,11 @@ Still open: a row that a database gives back without a description in the code (
 | Repaired | How |
 |---|---|
 | "It is too large to read", for a file that can't send or receive | A table (`.csv`, `.parquet`, `.geojson` and the like), a style sheet and a list of installed packages count as files without code. Settings (`.json`, `.yml`), `.svg` and every unknown kind still leave it open |
-| `if (!order.id) return;` at the start of a receiver, and no sender gives `id` | It is certain when each sender gives another field that nobody reads, because the value comes under another name and the receiver never does anything. Nothing may happen to the message before the `if`, the `if` may only leave, log or answer with an error, and something has to follow it. Without such another field it stays "can't tell", as decided before. The same in Python with `if not data.get("id")` and `if "id" not in data` |
+| `if (!order.id) return;` at the start of a receiver, and no sender gives `id` | It is certain when each sender gives another field that nobody reads, because the value comes under another name and the receiver never does anything. Nothing may happen to the message before the `if`, the `if` may only leave, log or answer with an error, and something has to follow it. Without such another field it stays "can't tell", as decided before, and so it does when a second receiver takes the same message. The same in Python with `if not data.get("id")` and `if "id" not in data` |
 
 Now 44 of 51 and 7 of 12 are certain, and each of the other 12 has its line. The practice apps are as before.
+
+23 correct small apps were tried against the second rule. Four of them got a false report: a second receiver, a value in the pattern (`{ id = 1 }`), `console.table`, and a function for every message (`onAny`) that puts the field in. All four are repaired and have tests.
 
 What the server would have to give for more: a script that is too large isn't handed to this check at all, only its path. With its text, the check could at least look whether the name stands in it. Two of the 12 are "can't tell" for this reason only. That is a change in `crates/server`, which isn't part of this check.
 

@@ -120,3 +120,37 @@ fn a_python_server_that_goes_on_without_it() {
         assert_eq!(python(body, "key: 1, total: 2").0, 0, "{body}");
     }
 }
+
+/// Correct apps in which the message is handled all the same.
+#[test]
+fn the_message_is_handled_elsewhere_or_filled_on_the_way() {
+    let leaves = "if (!order.id) return;\n    save(order.total);";
+    let second = format!(
+        "{leaves}\n  }});\n  socket.on(\"order\", (order) => {{\n    keep(order.key, order.total);"
+    );
+    let every =
+        format!("{leaves}\n  }});\n  socket.onAny((name, order) => {{\n    order.id = order.key;");
+    let rest = every
+        .replace("(name, order)", "(name, ...all)")
+        .replace("order.id = order.key", "all[0].id = all[0].key");
+    for body in [
+        second.as_str(),
+        &every,
+        &rest,
+        "const { id = 1, total } = order;\n    if (!id) return;\n    save(total);",
+        "if (!order.id) return;\n    console.table(order);",
+    ] {
+        assert_eq!(server(body, "key: 1, total: 2").0, 0, "{body}");
+    }
+    // What such a function does with a message isn't read, so it may be the one that handles it.
+    let logs = format!(
+        "{leaves}\n  }});\n  socket.onAny((name, order) => {{\n    console.log(name, order);"
+    );
+    assert_eq!(server(&logs, "key: 1, total: 2"), (0, 1));
+}
+
+#[test]
+fn a_python_message_with_a_second_receiver() {
+    let body = "if not data.get(\"id\"):\n        return\n    save(data[\"total\"])\n@socketio.on(\"order\")\ndef keep(data):\n    store(data[\"key\"])";
+    assert_eq!(python(body, "key: 1, total: 2").0, 0);
+}

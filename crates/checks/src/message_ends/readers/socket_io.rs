@@ -16,7 +16,7 @@ use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::got::gets;
 use crate::message_ends::fields::kinds::{kinds_of_value, Others, HOLDERS};
-use crate::message_ends::fields::taken::{changes_first, taken};
+use crate::message_ends::fields::taken::{changes_first, sets_a_field, taken};
 use crate::message_ends::fields::{Body, Given, Shape, What};
 use crate::message_ends::form::{ByType, End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
@@ -442,6 +442,11 @@ impl<'s> Walk<'_, '_, 's> {
                 self.follow(call, part, namespace);
             }
             (Part::ServerSocket | Part::AppSocket, "onAny" | "prependAny") => {
+                // It gets the very values that the listeners get after it.
+                let handler = code.argument(call, 0);
+                if handler.is_some_and(|handler| sets_a_field(code, handler, 1)) {
+                    self.lists.added_to.insert(part.receives_on().name);
+                }
                 let every = Written::of(Pattern::any());
                 self.end(Side::Receives, part, namespace, &[every], call);
                 self.follow(call, part, namespace);
