@@ -182,6 +182,39 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         }
     }
 
+    /// The calls that give a function something of a tool call: `find(args)`, and
+    /// `find({ port: args.port })`. All of its calls where none is seen to
+    /// and no table runs it.
+    pub(super) fn calls_with_a_role(&self, function: At) -> Vec<At> {
+        let is_inner = self.is_inner(function);
+        let calls = self.roles.callers_of(function);
+        let gives = |call: &&At| {
+            let Some(module) = self.program.module(call.file) else {
+                return false;
+            };
+            let mut arguments = module.arguments(call.node).into_iter();
+            is_inner
+                || arguments.any(|argument| {
+                    let mut parts = module.tree.subtree(argument);
+                    parts.any(|node| self.roles.of(At { node, ..**call }).is_some())
+                })
+        };
+        let mut found: Vec<At> = calls.iter().filter(gives).copied().collect();
+        found.extend(self.roles.goes_through(function));
+        if found.is_empty() && !self.tables.borrow().contains_key(&function) {
+            found.extend(calls);
+        }
+        found
+    }
+
+    /// Whether a table or a library runs `function` for tools it has by their names.
+    pub(super) fn is_run_by_name(&self, function: At) -> bool {
+        let tables = self.tables.borrow();
+        tables
+            .get(&function)
+            .is_some_and(|names| names.listed().is_some())
+    }
+
     /// The names a function is called for.
     fn of_function(&self, function: At) -> Rc<Names> {
         if let Some(known) = self.kept.called.borrow().get(&function) {

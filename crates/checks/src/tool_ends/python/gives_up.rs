@@ -45,7 +45,10 @@ fn home_of(flow: &Flow<'_, '_, '_>, at: At) -> Option<At> {
 
 fn names(flow: &Flow<'_, '_, '_>, home: At) -> Option<Names> {
     let tree = flow.program.tree(home.file)?;
-    let (mut refused, mut answered) = (Names::none(), Names::none());
+    let kept = kept(flow, home);
+    let all = kept.iter().map(|one| &one.names);
+    let mut refused = all.fold(Names::none(), |all, one| all.or(one));
+    let mut answered = Names::none();
     for node in tree.subtree(home.node) {
         let at = At { node, ..home };
         let is_raise = tree.is(node, "raise_statement");
@@ -57,12 +60,75 @@ fn names(flow: &Flow<'_, '_, '_>, home: At) -> Option<Names> {
                 refused = refused.or(&flow.within(at).names);
             }
         } else if !is_told_of_an_error(flow, at, home) {
-            answered = answered.or(&flow.within(at).names);
+            // `result = "Unknown tool"` and then `return result`.
+            let given = kept.iter().filter(|one| one.is_in(tree, at));
+            let names = given.fold(flow.within(at).names.clone(), |names, one| {
+                names.and(&one.names.not())
+            });
+            answered = answered.or(&names);
         }
     }
     let names = refused.and(&answered.not());
     // A name nobody wrote down has to be among them.
     names.is_rest().then_some(names)
+}
+
+/// A variable that holds a text that says no, for these names: `else: result = "Unknown tool"`.
+struct Refusal<'s> {
+    held_in: &'s str,
+    from: usize,
+    names: Names,
+}
+
+impl Refusal<'_> {
+    /// Whether the code at `at` uses the variable once it holds the text.
+    fn is_in(&self, tree: &Syntax<'_>, at: At) -> bool {
+        let mut nodes = tree.subtree(at.node);
+        tree.span(at.node).0 >= self.from
+            && nodes.any(|n| tree.is(n, "identifier") && tree.text(n) == self.held_in)
+    }
+}
+
+fn kept<'s>(flow: &Flow<'_, '_, 's>, home: At) -> Vec<Refusal<'s>> {
+    let Some(tree) = flow.program.tree(home.file) else {
+        return Vec::new();
+    };
+    let here = |node| At { node, ..home };
+    let writes = tree.subtree(home.node).filter_map(|node| {
+        let (to, value) = match tree.kind(node) {
+            "assignment" | "augmented_assignment" => ("left", "right"),
+            "named_expression" => ("name", "value"),
+            _ => return None,
+        };
+        let to = tree.child(node, to)?;
+        let name = tree.is(to, "identifier").then(|| tree.text(to))?;
+        Some((name, here(node), here(tree.child(node, value)?)))
+    });
+    let writes: Vec<(&str, At, At)> = writes.collect();
+    let refusals = writes.iter().filter(|(_, at, value)| {
+        says_unknown(&written(tree, value.node))
+            && is_plain(flow, *value)
+            && by_name_alone(flow, *at, home)
+    });
+    let refusals = refusals.map(|(name, at, _)| Refusal {
+        held_in: name,
+        from: tree.span(at.node).1,
+        names: flow.within(*at).names.clone(),
+    });
+    // Nothing puts another answer in its place, `result = short(result)` aside.
+    let stays = |one: &Refusal<'_>| {
+        let mut later = writes.iter().filter(|(name, at, _)| {
+            *name == one.held_in
+                && tree.span(at.node).0 >= one.from
+                && flow.within(*at).names.and(&one.names) != Names::none()
+        });
+        later.all(|(_, _, value)| {
+            let mut nodes = tree.subtree(value.node).map(here);
+            one.is_in(tree, *value)
+                && !nodes.any(|at| flow.roles.of(at).is_some_and(|role| role.is_whole()))
+        })
+    };
+    refusals.filter(stays).collect()
 }
 
 /// Whether a `return` gives back nothing but a text that says no: `return f"Unknown tool: {name}"`.
@@ -242,10 +308,12 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
             if is_around || !seen.insert(function) || seen.len() > MAX_FUNCTIONS {
                 continue;
             }
-            let from = self.flow.roles.callers(function);
-            // Nobody is seen to call it: it may run for any reason.
-            if from.is_empty() {
-                return false;
+            let from = self.flow.calls_with_a_role(function);
+            // The code of another tool. One that nobody is seen to call may run for any reason.
+            match self.flow.is_run_by_name(function) {
+                true => is_met = true,
+                false if from.is_empty() => return false,
+                false => {}
             }
             open.extend(from);
         }
@@ -264,12 +332,15 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
         }
     }
 
-    fn is_in(&self, function: At, at: At) -> bool {
+    fn is_in(&self, around: At, at: At) -> bool {
+        if at.file != around.file {
+            return false;
+        }
         let Some(tree) = self.flow.program.tree(at.file) else {
             return false;
         };
-        let ((from, to), (start, end)) = (tree.span(function.node), tree.span(at.node));
-        at.file == function.file && from <= start && end <= to
+        let ((from, to), (start, end)) = (tree.span(around.node), tree.span(at.node));
+        from <= start && end <= to
     }
 
     /// Whether something else is run once the code gave up: `catch { return remote(name, args) }`.
@@ -307,6 +378,8 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
                     && tree.span(node).1 <= start
                     && home_of(self.flow, at) == around
                     && !only_refuses(self.flow, at)
+                    // `return run(name, args)` in one arm, and the same in another.
+                    && !self.callers.iter().any(|(_, way)| self.is_in(at, *way))
                 {
                     found = found.or(&self.flow.within(at).names);
                 }

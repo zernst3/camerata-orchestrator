@@ -41,6 +41,7 @@ mod names_and_loops;
 mod names_in_a_list;
 mod only_looks_like_it;
 mod order;
+mod other_callers;
 mod own_ecma;
 mod own_python;
 mod parsed_results;

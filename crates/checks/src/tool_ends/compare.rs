@@ -689,6 +689,9 @@ impl<'a> Comparison<'a> {
                 });
                 let described_instead = unread_instead(tool, runs, field).or(swapped);
                 let is_spelling = described_instead.is_some_and(|o| spelled_alike(field, o));
+                // Nobody reads a field of nearly this name, so this one is meant.
+                let is_close =
+                    described_instead.is_some_and(|o| closest(field, [o].into_iter()).is_some());
                 let has_default = matches!(read.need, Need::Copes | Need::Compared)
                     && !is_refused_without(runs, field);
                 // With a default the wish of the model is lost all the same when it stands under
@@ -729,7 +732,7 @@ impl<'a> Comparison<'a> {
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
                     let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
                     Some((reason, here(HANDED_ON)))
-                } else if read.need == Need::OfOthers {
+                } else if read.need == Need::OfOthers && !is_close {
                     let reason = format!("the code that reads `{field}` in {place} also gets other objects than the arguments, and the description does not have it");
                     Some((reason, here(OF_OTHERS)))
                 } else if read.need == Need::SetAtTimes && !is_spelling {

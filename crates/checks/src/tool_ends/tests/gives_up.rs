@@ -57,6 +57,12 @@ fn a_tool_at_whose_name_the_code_gives_up_is_a_fault() {
         (PLAIN, "const page = await ready(args);", "return { content: [{ type: \"text\", text: `Unknown tool: ${name}` }], isError: true };"),
         (PLAIN, "audit.add(name, args);", "return { error: \"no such tool\" };"),
         ("try { return await run(name, args); } catch (error) { log.add(args); return { isError: true, content: [] }; }", "", THROWS),
+        // The answer is kept first and given at the end.
+        (
+            "let answer; try { answer = await run(name, args); answer = short(name, answer); return answer; } finally { log.add(args); }",
+            "",
+            THROWS,
+        ),
         ("if (!isOpen(name)) return { error: \"unknown tool\" }; return run(name, args);", "", THROWS),
     ] {
         let (found, open) = script(handler, &switch(before, last));
@@ -67,6 +73,78 @@ fn a_tool_at_whose_name_the_code_gives_up_is_a_fault() {
         let correct = switch(before, last).replace("\"berth\"", "\"berths\"");
         assert_eq!(script(handler, &correct), (vec![], 0), "{handler} {before} {last}");
     }
+}
+
+/// The same, with the answer in a variable: `AFTER` stands between the `switch` and the `return`.
+fn kept(last: &str, after: &str) -> String {
+    let source = switch("let answer;", &format!("{last} break;"));
+    let source = ["tides", "winds", "berths"]
+        .iter()
+        .fold(source, |source, path| {
+            source.replace(
+                &format!("return ask(\"/{path}\", {{ port: args.port }});"),
+                &format!("answer = await ask(\"/{path}\", {{ port: args.port }}); break;"),
+            )
+        });
+    let end = source.rfind("}\n}").unwrap() + 2;
+    format!(
+        "{}  {after}\n  return {{ text: answer }};\n}}",
+        &source[..end]
+    )
+}
+
+#[test]
+fn an_answer_that_is_kept_first_says_the_same() {
+    let unknown = "answer = `Unknown tool: ${name}`;";
+    for after in [
+        "",
+        "answer = short(name, answer);",
+        "audit.add(name, args);",
+    ] {
+        let (found, open) = script(PLAIN, &kept(unknown, after));
+        assert!(
+            found.len() == 1 && open == 0,
+            "{after}: {found:?}, {open} open"
+        );
+        let correct = kept(unknown, after).replace("\"berth\"", "\"berths\"");
+        assert_eq!(script(PLAIN, &correct), (vec![], 0), "{after}");
+    }
+    for (last, after) in [
+        ("answer = await remote.call(name, args);", ""),
+        (
+            unknown,
+            "if (answer.startsWith(\"Unknown\")) answer = await remote.call(name, args);",
+        ),
+        (unknown, "answer = await plugins.after(name, args, answer);"),
+        (
+            unknown,
+            "const other = await plugins.run(name, args); if (other) return other;",
+        ),
+    ] {
+        let (found, open) = script(PLAIN, &kept(last, after));
+        assert!(
+            found.is_empty() && open == 1,
+            "{last} {after}: {found:?}, {open} open"
+        );
+    }
+}
+
+#[test]
+fn a_helper_that_other_code_calls_too_is_no_doubt() {
+    let more =
+        "export async function weather() { return ask(\"/weather\", { port: \"Calais\" }); }\n";
+    let run = switch("", THROWS) + more;
+    let (found, open) = script(PLAIN, &run);
+    assert!(found.len() == 1 && open == 0, "{found:?}, {open} open");
+    // It gets an object that is made of the arguments, from the code of one tool alone.
+    let more = "async function find(asked) { const sent = { port: asked.port }; return remote.search(sent); }\n";
+    let run = switch("", THROWS).replace("ask(\"/tides\", ", "find(") + more;
+    let (found, open) = script(PLAIN, &run);
+    assert!(found.len() == 1 && open == 0, "{found:?}, {open} open");
+    // The same from the code that runs any other tool.
+    let run = switch("", "return find({ port: args.port });") + more;
+    let (found, open) = script(PLAIN, &run);
+    assert!(found.is_empty() && open == 1, "{found:?}, {open} open");
 }
 
 #[test]
@@ -151,6 +229,7 @@ fn the_same_in_python() {
     for (handler, before, last) in [
         (HANDS_ON, "pass", RAISES),
         (HANDS_ON, "await ready(args)", RAISES),
+        (HANDS_ON, "pass", "answer = f\"Unknown tool: {name}\"\naudit.add(name, args)\nreturn [TextContent(type=\"text\", text=answer)]"),
         (HANDS_ON, "page = await ready(args)", "return [TextContent(type=\"text\", text=f\"Unknown tool: {name}\")]"),
         ("try:\n    return await run(name, arguments)\nexcept Exception as error:\n    log.add(arguments)\n    return []", "pass", RAISES),
     ] {
@@ -164,6 +243,7 @@ fn the_same_in_python() {
     }
     for (handler, before, last) in [
         (HANDS_ON, "pass", "return await remote.call(name, args)"),
+        (HANDS_ON, "pass", "answer = f\"Unknown tool: {name}\"\nanswer = await plugins.after(name, args, answer)\nreturn answer"),
         (HANDS_ON, "pass", "return await remote.call(name, args) or \"Unknown tool\""),
         (HANDS_ON, "pass", "answer = await remote.call(name, args)\nif answer:\n    return answer\nraise ValueError(\"Unknown tool\")"),
         (HANDS_ON, "early = await plugins.run(name, args)\nif early:\n    return early", RAISES),
