@@ -2,14 +2,14 @@
 //! `default: throw new Error("Unknown tool")`. Whatever else gets the call on the way there does not
 //! run the tool.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use super::flow::Flow;
 use super::missing::leaves;
 use super::uses::Use;
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
-use crate::client_server::syntax::At;
+use crate::client_server::syntax::{At, Value};
 use crate::client_server::Place;
 use crate::tool_ends::arms::are_apart;
 use crate::tool_ends::form::GivesUp;
@@ -33,9 +33,21 @@ pub(super) fn of(flow: &Flow<'_, '_, '_>, picks: &[At], uses: &[Use]) -> Option<
     }
     let spared = uses.iter().filter(|one| around.leads_past(one));
     let spared = spared.map(|one| (Place::of(flow.program, one.at), one.reason.clone()));
+    let serves = around.serves();
+    let on_the_way = around.callers.iter().map(|(_, call)| *call);
+    let on_the_way = std::iter::once(home)
+        .chain(on_the_way)
+        .map(|at| Place::of(flow.program, at).file);
+    let apart = uses
+        .iter()
+        .filter(|one| serves.is_some() && around.lies_apart(one));
+    let apart = apart.map(|one| (Place::of(flow.program, one.at), one.reason.clone()));
     Some(GivesUp {
         names,
-        spared: spared.collect::<BTreeSet<_>>(),
+        spared: spared.collect(),
+        apart: apart.collect(),
+        on_the_way: on_the_way.collect(),
+        serves,
     })
 }
 
@@ -336,6 +348,43 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
         is_met
     }
 
+    /// The list of tools of the server that gets here, when it is the only one that does.
+    fn serves(&self) -> Option<Place> {
+        let handlers = self.flow.roles.handlers();
+        let program = self.flow.program;
+        let asked = self.callers.iter().filter(|(_, call)| {
+            let module = program.module(call.file);
+            module.is_some_and(|module| handlers.is_in_a_call(&module.tree, *call))
+        });
+        let files: HashSet<_> = asked.map(|(_, call)| call.file).collect();
+        let file = files.iter().next().filter(|_| files.len() == 1)?;
+        let list = handlers.list_by_hand(*file)?;
+        // `{ tools: TOOLS }`.
+        let list = match program.value(list) {
+            Value::Code(list) => list,
+            _ => list,
+        };
+        Some(Place::of(program, list))
+    }
+
+    /// Whether no known way joins `one` with the code that gets here.
+    fn lies_apart(&self, one: &Use) -> bool {
+        let mut open = vec![one.at];
+        let mut seen = HashSet::new();
+        while let Some(at) = open.pop() {
+            let function = self.flow.owner(at);
+            let is_joined =
+                function == self.owner || self.callers.iter().any(|(from, _)| *from == function);
+            if is_joined || self.flow.is_run_by_name(function) || seen.len() > MAX_FUNCTIONS {
+                return false;
+            }
+            if seen.insert(function) {
+                open.extend(self.flow.roles.callers_of(function));
+            }
+        }
+        true
+    }
+
     fn is_at_home(&self, at: At) -> bool {
         self.is_in(self.home, at)
     }
@@ -393,8 +442,14 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
             let around = home_of(self.flow, *call);
             let node = around.map_or(tree.root(), |around| around.node);
             let start = tree.span(call.node).0;
+            // What a server answers to another message is no answer to a call.
+            let handlers = self.flow.roles.handlers();
+            let is_of_a_call = handlers.is_in_a_call(tree, *call);
             for node in tree.subtree(node) {
                 let at = At { node, ..*call };
+                if is_of_a_call && !handlers.is_in_a_call(tree, at) {
+                    continue;
+                }
                 if tree.is(node, "return_statement")
                     && tree.span(node).1 <= start
                     && home_of(self.flow, at) == around

@@ -70,6 +70,8 @@ pub(super) struct Runner<'f, 'a, 'p, 's> {
     pub(super) asks: &'f HashMap<At, BTreeSet<String>>,
     /// The places of each function that say something about a tool call.
     pub(super) nodes: RefCell<HashMap<FileId, Rc<Nodes>>>,
+    /// The names at which each function that picks a tool gives up.
+    pub(super) refused: RefCell<HashMap<At, Names>>,
 }
 
 /// The places of a file by the function they belong to.
@@ -219,7 +221,22 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let asks = self.asks.get(function);
                 asks.is_some_and(|names| !names.contains(name))
             });
-        let with = if runs_nothing {
+        // It always comes to code that gives up at its name, and other code of the way does not
+        // ask for it.
+        let is_refused = || {
+            let refused = self.refused.borrow();
+            let mut below = found.below.iter();
+            let is_asked = |function: &At| {
+                let asks = self.asks.get(function);
+                asks.is_some_and(|names| names.contains(name))
+            };
+            !found.below.iter().any(is_asked)
+                && below.any(|function| {
+                    refused.get(function).is_some_and(|names| names.has(name))
+                        && self.is_sure_to_get(*function, name)
+                })
+        };
+        let with = if runs_nothing || (run.lost.is_none() && is_refused()) {
             With::Others
         } else if found.uses_arguments {
             With::Arguments
@@ -539,6 +556,20 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let module = self.program().module(call.file);
             module.is_some_and(|module| fits.always(module, *call, key, around))
                 && self.is_always_run(around, key, found, left)
+        })
+    }
+
+    /// Whether a function that asks for the name `name` hands it to `function` in each case.
+    fn is_sure_to_get(&self, function: At, name: &str) -> bool {
+        let roles = self.flow.roles;
+        roles.callers_of(function).iter().any(|call| {
+            let around = self.flow.owner(*call);
+            let names = self.flow.names(*call);
+            names.listed().is_some_and(|names| names.contains(name))
+                && self
+                    .program()
+                    .module(call.file)
+                    .is_some_and(|tree| comes_by(roles, tree, *call, around, true))
         })
     }
 

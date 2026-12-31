@@ -64,6 +64,8 @@ fn a_function_that_asks_a_list_of_names_is_read() {
         "export function isOwnTool(name) { return NAMES.has(name); }",
         "export function isOwnTool(name) { const known = NAMES.has(name); return known; }",
         "export function isOwnTool(name) { if (ready()) { return NAMES.has(name); } return false; }",
+        "export const isOwnTool = (name) => name === \"list_ropes\";",
+        "export function isOwnTool(name) { return !!name && name === \"list_ropes\"; }",
     ] {
         assert_eq!(ecma("book_berth", asks, ""), (0, 0), "{asks}");
         assert_eq!(ecma("book_quay", asks, ""), (1, 0), "{asks}");

@@ -107,6 +107,13 @@ impl Handlers {
         answers.is_some_and(|answers| answers.is_in_a_call(tree, at.node))
     }
 
+    /// What stands for the tools in the one answer of a file that reads such messages.
+    pub(super) fn list_by_hand(&self, file: FileId) -> Option<At> {
+        let mut lists = self.lists.iter().filter(|list| list.file == file);
+        let only = lists.next().filter(|_| self.by_hand.contains_key(&file))?;
+        lists.next().is_none().then_some(*only)
+    }
+
     /// Whether the first parameter of a function is the message that asks for a tool.
     pub(super) fn takes_a_call(&self, function: At) -> bool {
         self.calls.contains(&function)

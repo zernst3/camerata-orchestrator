@@ -509,9 +509,13 @@ impl<'a> Comparison<'a> {
             self.open(tool, said(&step), step);
             return;
         }
-        let gives_up = runner
-            .as_ref()
-            .and_then(|(_, runner)| runner.gives_up.as_ref());
+        // One that hands some names on to another that gives up at them.
+        let first = runner.iter().map(|(_, runner)| *runner);
+        let mut gives_up = first
+            .chain(dispatches.iter().copied())
+            .filter_map(|d| d.gives_up.as_ref())
+            .filter(|one| one.names.has(&tool.name));
+        let gives_up = gives_up.next();
         if let Some((reason, only_mentioned, at)) = self.why_open(tool, gives_up) {
             // Others of its list are run, and this name stands only where nothing is.
             let is_likely = only_mentioned && runner.is_some();
@@ -562,9 +566,19 @@ impl<'a> Comparison<'a> {
     ) -> Option<(String, bool, Unsure)> {
         let may_serve = |file: &str| self.services.may_serve(file, &tool.place.file);
         let gives_up = gives_up.filter(|one| one.names.has(&tool.name));
+        let is_of_its_list = gives_up.is_some_and(|one| {
+            let mut lists = self.ends.lists.iter();
+            lists.any(|list| {
+                let mut tools = list.tools.iter();
+                one.serves.as_ref() == Some(&list.place)
+                    && tools.any(|t| std::ptr::eq(&self.ends.described[*t], tool))
+            })
+        });
         let is_spared = |loose: &Loose| {
             let key = (loose.unsure.place.clone(), loose.unsure.reason.clone());
-            gives_up.is_some_and(|one| one.spared.contains(&key))
+            gives_up.is_some_and(|one| {
+                one.spared.contains(&key) || (is_of_its_list && one.apart.contains(&key))
+            })
         };
         let shown = self
             .ends
@@ -592,11 +606,11 @@ impl<'a> Comparison<'a> {
             })
             .map(|l| &l.unsure)
             .min_by_key(|u| (u.place.file != tool.place.file, &u.place));
-        let unread = self
-            .ends
-            .unread
-            .iter()
-            .find(|u| u.hides_code && may_serve(&u.place.file));
+        let unread = self.ends.unread.iter().find(|u| {
+            let file = &u.place.file;
+            let is_aside = gives_up.is_some_and(|one| !one.on_the_way.contains(file));
+            u.hides_code && may_serve(file) && !(is_of_its_list && is_aside)
+        });
         let mentioned = self.ends.mentions.get(&tool.name);
         let mentioned = mentioned.into_iter().flatten().find(|p| may_serve(&p.file));
         let not_understood = shown.or_else(|| loose.cloned()).or_else(|| {

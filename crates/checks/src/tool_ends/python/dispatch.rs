@@ -26,7 +26,7 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::extract::python_program::{is_function, PythonProgram, Value};
-use crate::tool_ends::form::{fields_of, Dispatch, Loose, RunBy, ToolEnds, Unsure, With};
+use crate::tool_ends::form::{fields_of, Dispatch, GivesUp, Loose, RunBy, ToolEnds, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
 
@@ -220,6 +220,7 @@ pub(super) fn read<'s>(
         asks: &asks,
         acts: &acts,
         nodes: RefCell::default(),
+        refused: RefCell::default(),
     };
     let (dispatches, no_use) = build(&runner, picked.picks);
     ends.dispatches.extend(dispatches);
@@ -349,6 +350,17 @@ fn build(
         homes.entry((owner.file, owner.node)).or_default().push(one);
     }
     let (mut dispatches, mut no_use) = (Vec::new(), Vec::new());
+    let mut given_up: HashMap<At, GivesUp> = HashMap::new();
+    for ((file, node), picks) in &homes {
+        let places: Vec<At> = picks.iter().map(|pick| pick.place).collect();
+        let owner = At {
+            file: *file,
+            node: *node,
+        };
+        given_up.extend(gives_up::of(flow, &places, runner.uses).map(|names| (owner, names)));
+    }
+    let refused = given_up.iter().map(|(at, one)| (*at, one.names.clone()));
+    runner.refused.replace(refused.collect());
     for ((file, node), picks) in homes {
         let owner = At { file, node };
         let mut names: Vec<&str> = Vec::new();
@@ -357,11 +369,10 @@ fn build(
                 names.push(&pick.name);
             }
         }
-        let places: Vec<At> = picks.iter().map(|pick| pick.place).collect();
         let mut dispatch = Dispatch {
             runs: Vec::new(),
             uses_arguments: false,
-            gives_up: gives_up::of(flow, &places, runner.uses),
+            gives_up: given_up.remove(&owner),
             place: program.place(picks[0].place),
         };
         for name in names {
@@ -487,7 +498,7 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
         };
         let (one, other) = (self.at(*one), self.at(*other));
         let program = self.flow.program;
-        let (names, is_list) = match operator(tree, node).as_str() {
+        let (names, mut is_list) = match operator(tree, node).as_str() {
             "in" | "not in" if self.flow.is_name(one) => {
                 // A table says itself what it runs.
                 let is_table = dict(program, other).is_some();
@@ -518,6 +529,10 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
             // `[c for c in calls if c.name in READING]` sorts calls that are followed further.
             Decided::InAList if is_list && self.sorts_calls(node) => None,
             Decided::InAList => Some(PICKED),
+            Decided::Elsewhere if self.flow.is_asked_in_conditions(self.at(node)) => {
+                is_list = true;
+                None
+            }
             Decided::Elsewhere => Some(TESTED),
         };
         for name in names {

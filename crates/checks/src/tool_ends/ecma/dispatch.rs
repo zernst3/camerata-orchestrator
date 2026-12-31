@@ -28,7 +28,9 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::added::Added;
-use crate::tool_ends::form::{fields_of, Dispatch, Held, Loose, RunBy, ToolEnds, Unsure, With};
+use crate::tool_ends::form::{
+    fields_of, Dispatch, GivesUp, Held, Loose, RunBy, ToolEnds, Unsure, With,
+};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
 
@@ -266,6 +268,7 @@ pub(super) fn read<'s>(
         described: &described,
         asks: &asks,
         nodes: RefCell::default(),
+        refused: RefCell::default(),
     };
     let (dispatches, no_use) = build(&runner, picked.picks);
     ends.dispatches.extend(dispatches);
@@ -456,6 +459,17 @@ fn build(
         homes.entry((owner.file, owner.node)).or_default().push(one);
     }
     let (mut dispatches, mut no_use) = (Vec::new(), Vec::new());
+    let mut given_up: HashMap<At, GivesUp> = HashMap::new();
+    for ((file, node), picks) in &homes {
+        let places: Vec<At> = picks.iter().map(|pick| pick.place).collect();
+        let owner = At {
+            file: *file,
+            node: *node,
+        };
+        given_up.extend(gives_up::of(flow, &places, runner.uses).map(|names| (owner, names)));
+    }
+    let refused = given_up.iter().map(|(at, one)| (*at, one.names.clone()));
+    runner.refused.replace(refused.collect());
     for ((file, node), picks) in homes {
         let owner = At { file, node };
         let mut names: Vec<&str> = Vec::new();
@@ -464,11 +478,10 @@ fn build(
                 names.push(&pick.name);
             }
         }
-        let places: Vec<At> = picks.iter().map(|pick| pick.place).collect();
         let mut dispatch = Dispatch {
             runs: Vec::new(),
             uses_arguments: false,
-            gives_up: gives_up::of(flow, &places, runner.uses),
+            gives_up: given_up.remove(&owner),
             place: Place::of(program, picks[0].place),
         };
         for name in names {
@@ -619,6 +632,12 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
             Decided::Parts(_) => self.pick(node, name, None),
             Decided::Elsewhere if self.is_in_a_callback(node) => {
                 self.pick(node, name, Some(PICKED));
+            }
+            Decided::Elsewhere if self.flow.is_asked_in_conditions(self.at(node)) => {
+                self.pick(node, name, None);
+                if let Some(one) = self.found.picks.last_mut() {
+                    one.is_list = true;
+                }
             }
             Decided::Elsewhere => self.pick(node, name, Some(TESTED)),
         }

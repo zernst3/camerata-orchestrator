@@ -153,6 +153,11 @@ impl<'p, 's> Roles<'p, 's> {
         self.handed.borrow().keys().any(|(to, _)| *to == function)
     }
 
+    /// The functions that answer a server's messages.
+    pub(super) fn handlers(&self) -> &Handlers {
+        self.handlers
+    }
+
     /// Say which `function` each `call` runs, where the code does not show it in the usual way.
     /// True when that is new. All are said at once: each new one takes away what was worked out.
     pub(super) fn hand(&self, runs: &[(At, At)]) -> bool {

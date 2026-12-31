@@ -415,6 +415,13 @@ pub struct GivesUp {
     /// Other uses of the call, as [`Loose`] has them, on the way there and below. They run no tool
     /// of such a name.
     pub(super) spared: BTreeSet<(Place, String)>,
+    /// The list of the one server whose calls come here. Whatever else runs a tool of it, a model
+    /// that takes it from this list gets no answer.
+    pub(super) serves: Option<Place>,
+    /// The files of this code and of all that leads to it.
+    pub(super) on_the_way: BTreeSet<String>,
+    /// Uses of a call that no way joins with this code. They matter for a tool of no such list.
+    pub(super) apart: BTreeSet<(Place, String)>,
 }
 
 /// Code or a description that was not read.

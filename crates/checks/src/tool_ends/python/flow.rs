@@ -591,6 +591,48 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         self.roles.of(at) == Some(Role::Name)
     }
 
+    /// Whether a function gives back what stands at `at`, or a part of it, and is only asked in
+    /// conditions: `if (isOwnTool(name)) ..`. What runs is decided there.
+    pub(super) fn is_asked_in_conditions(&self, at: At) -> bool {
+        let Some(tree) = self.program.tree(at.file) else {
+            return false;
+        };
+        let here = |node| At { node, ..at };
+        let answer = self
+            .program
+            .function_of(at)
+            .and_then(|function| Some((function, only_answer(self.program, function)?)));
+        let Some((function, answer)) = answer else {
+            return false;
+        };
+        let mut node = at.node;
+        while here(node) != answer {
+            let up = tree.parent(node);
+            if up == node || !combines(tree, up) {
+                return false;
+            }
+            node = up;
+        }
+        let calls = self.roles.callers(function);
+        !calls.is_empty() && calls.iter().all(|call| self.is_a_condition(*call))
+    }
+
+    fn is_a_condition(&self, at: At) -> bool {
+        let Some(tree) = self.program.tree(at.file) else {
+            return false;
+        };
+        let mut node = at.node;
+        loop {
+            let up = tree.parent(node);
+            match tree.kind(up) {
+                "if_statement" | "elif_clause" if tree.field(node) == "condition" => return true,
+                "conditional_expression" => return tree.children(up).nth(1) == Some(node),
+                _ if up != node && combines(tree, up) => node = up,
+                _ => return false,
+            }
+        }
+    }
+
     /// What the condition at `at` says about the name.
     pub(super) fn decides(&self, at: At) -> Decides {
         self.decides_in(at, MAX_INNER)
@@ -805,6 +847,14 @@ pub(super) fn operator(tree: &Syntax<'_>, comparison: NodeId) -> String {
         return operator.map_or(String::new(), |o| tree.text(o).to_string());
     }
     words.join(" ")
+}
+
+/// Whether an expression is a yes or no made of the ones inside: `not a`, `a and b`.
+fn combines(tree: &Syntax<'_>, node: NodeId) -> bool {
+    matches!(
+        tree.kind(node),
+        "parenthesized_expression" | "not_operator" | "boolean_operator"
+    )
 }
 
 /// What a function gives back whenever it comes to its end: `return name in NAMES`.

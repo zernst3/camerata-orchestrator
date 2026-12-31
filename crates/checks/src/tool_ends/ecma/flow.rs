@@ -524,6 +524,51 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         self.roles.of(at) == Some(Role::Name)
     }
 
+    /// Whether a function gives back what stands at `at`, or a part of it, and is only asked in
+    /// conditions: `if (isOwnTool(name)) ..`. What runs is decided there.
+    pub(super) fn is_asked_in_conditions(&self, at: At) -> bool {
+        let Some(module) = self.program.module(at.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let answer = module
+            .function_of(at.node)
+            .map(here)
+            .and_then(|function| Some((function, only_answer(self.program, function)?)));
+        let Some((function, answer)) = answer else {
+            return false;
+        };
+        let mut node = at.node;
+        while here(node) != answer {
+            let up = tree.parent(node);
+            if up == node || !combines(tree, up) {
+                return false;
+            }
+            node = up;
+        }
+        let calls = self.roles.callers_of(function);
+        !calls.is_empty() && calls.iter().all(|call| self.is_a_condition(*call))
+    }
+
+    fn is_a_condition(&self, at: At) -> bool {
+        let Some(module) = self.program.module(at.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let mut node = at.node;
+        loop {
+            let up = tree.parent(node);
+            match tree.kind(up) {
+                "if_statement" | "ternary_expression" if tree.field(node) == "condition" => {
+                    return true
+                }
+                _ if up != node && combines(tree, up) => node = up,
+                _ => return false,
+            }
+        }
+    }
+
     /// What the condition at `at` says about the name.
     pub(super) fn decides(&self, at: At) -> Decides {
         self.decides_in(at, MAX_INNER)
@@ -693,6 +738,17 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             }
             _ => None,
         }
+    }
+}
+
+/// Whether an expression is a yes or no made of the ones inside: `!a`, `a && b`.
+fn combines(tree: &Syntax<'_>, node: NodeId) -> bool {
+    match tree.kind(node) {
+        "parenthesized_expression" | "unary_expression" => true,
+        "binary_expression" => tree
+            .child(node, "operator")
+            .is_some_and(|operator| matches!(tree.text(operator), "&&" | "||")),
+        _ => false,
     }
 }
 

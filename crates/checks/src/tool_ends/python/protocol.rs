@@ -112,6 +112,13 @@ impl Handlers {
         answers.is_some_and(|answers| answers.is_in_a_call(tree, at.node))
     }
 
+    /// What stands for the tools in the one answer of a file that reads such messages.
+    pub(super) fn list_by_hand(&self, file: FileId) -> Option<At> {
+        let mut lists = self.tools.iter().filter(|list| list.file == file);
+        let only = lists.next()?;
+        lists.next().is_none().then_some(*only)
+    }
+
     /// The files that read such messages.
     pub(super) fn files(&self) -> impl Iterator<Item = FileId> + '_ {
         self.by_hand.keys().copied()
