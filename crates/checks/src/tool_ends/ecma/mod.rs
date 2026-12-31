@@ -79,6 +79,7 @@ mod too_late;
 mod types;
 mod uses;
 mod whose;
+mod wrapped;
 
 use std::collections::{BTreeMap, HashSet};
 

@@ -18,6 +18,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
     /// The fields with a place where the arguments at `at` go.
     pub(super) fn takes(&self, module: &Module<'s>, at: At) -> BTreeSet<String> {
         let mut found = columns(self.program(), module, at).unwrap_or_default();
+        found.extend(self.read_outside(module, at));
         let mut inner = module.function_of(at.node);
         while let Some(function) = inner {
             for index in 0.. {

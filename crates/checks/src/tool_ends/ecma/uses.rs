@@ -6,6 +6,7 @@
 //! or to people. Anything else is a [`Use`] that leaves tools open.
 
 mod given;
+mod outside;
 pub(super) mod quiet;
 mod takes;
 
@@ -703,7 +704,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
         let is_text = matches!(what, What::OfName | What::Said);
         if !is_text && !held && self.flow.roles.of(name).is_some() {
-            return if self.gets_more(module, name, what) {
+            let is_used_outside = what == What::Whole && self.is_used_outside(module, name);
+            return if is_used_outside || self.gets_more(module, name, what) {
                 Loose(what.is_used())
             } else {
                 Understood

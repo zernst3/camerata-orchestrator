@@ -147,10 +147,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     let open = goes_on().then_some(GOES_ON);
                     let open = open.or_else(|| is_at_times().then_some(AT_TIMES));
                     let place = Place::of(program, at);
-                    let about = fields
-                        .about
-                        .get(&key)
-                        .filter(|_| is_for_it && by == By::Model && !is_only_its_own);
+                    let about = fields.about.get(&key);
+                    let is_missed = !needed && about.is_some_and(|about| about.may_miss);
+                    let about = about.filter(|_| is_for_it && by == By::Model && !is_only_its_own);
                     if let Some(about) = about {
                         let checks = Checks {
                             needed,
@@ -168,7 +167,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
                         (true, By::Model) => Need::Needed,
                     };
                     let need = if is_for_it { need } else { Need::Copes };
-                    add(&mut found.reads, &key, Read::new(need, place));
+                    let mut read = Read::new(need, place);
+                    // The check lets it be missing and puts nothing there.
+                    read.leaves_nothing = is_missed;
+                    add(&mut found.reads, &key, read);
                 }
             }
             Role::Name | Role::Calls | Role::Call | Role::Message | Role::Asked => return,
@@ -301,7 +303,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// What the call of the wrapper around the code of the tool gives for its parameter at `at`:
     /// `wrapped(shape, code)`.
-    fn of_its_wrapper(&self, at: At, start: &Start<'_>) -> Option<At> {
+    pub(super) fn of_its_wrapper(&self, at: At, start: &Start<'_>) -> Option<At> {
         let Value::Param(file, param) = self.program().value(at) else {
             return None;
         };

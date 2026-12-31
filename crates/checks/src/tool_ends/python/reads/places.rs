@@ -89,6 +89,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     let is_only_its_own = fits.is_for_one_value(tree, at, &key);
                     let goes_on = goes_on.then_some(GOES_ON);
                     let goes_on = goes_on.or_else(|| is_at_times().then_some(AT_TIMES));
+                    let is_missed =
+                        !needed && fields.about.get(&key).is_some_and(|about| about.may_miss);
                     let about = fields.about.get(&key).map(|about| match is_model {
                         true => about.clone(),
                         false => About::default(),
@@ -111,7 +113,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
                             _ => Need::Needed,
                         };
                         let need = given_by(by, need);
-                        found.read(&key, need, program.place(at), is_for_it);
+                        let mut read = Read::new(need, program.place(at));
+                        // The check lets it be missing and puts nothing there.
+                        read.leaves_nothing = is_missed;
+                        found.add(&key, read, is_for_it);
                     }
                 }
             }

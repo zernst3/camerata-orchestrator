@@ -15,7 +15,7 @@ use super::keys::{named_elsewhere, of_a_loop, Named};
 use super::listed::{beside, listed};
 use super::missing::{instead_of, leaves};
 use super::needs::need;
-use super::objects::{constant, members, object};
+use super::objects::{constant, function as function_at, members, object};
 use super::own_schema::is_of_the_tool;
 use super::refused::Refused;
 use super::roles::{Role, Roles};
@@ -167,6 +167,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 && one.names.has(name)
                 && !(is_own && one.spares_own)
                 && !(by_library && one.of_call)
+                && !self.goes_into_its_own(one.at, &found)
         });
         let hiding: Vec<&Use> = hiding.collect();
         let (aside, lost): (Vec<&Use>, Vec<&Use>) = hiding
@@ -432,6 +433,25 @@ impl<'s> Runner<'_, '_, '_, 's> {
         own.next().copied().filter(|_| own.next().is_none())
     }
 
+    /// Whether the value is given to the tool's own function, which was read: `handler(args)` in the
+    /// wrapper of `checked(shape, handler)`.
+    fn goes_into_its_own(&self, at: At, found: &Found<'_>) -> bool {
+        let Some(module) = self.program().module(at.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let arguments = tree.parent(at.node);
+        let call = At {
+            node: tree.parent(arguments),
+            ..at
+        };
+        let is_given = tree.is(arguments, "arguments") && tree.is(call.node, "call_expression");
+        let callee = tree.child(call.node, "function").filter(|_| is_given);
+        let own = callee.and_then(|node| self.of_its_wrapper(At { node, ..at }, &found.start));
+        let own = own.and_then(|own| function_at(self.program(), own));
+        own.is_some_and(|function| found.seen.has(function))
+    }
+
     /// Whether a function is written where the tool says what runs it.
     fn is_written_in_it(&self, function: At, found: &Found<'_>) -> bool {
         let within = found.start.within.filter(|at| at.file == function.file);
@@ -640,11 +660,15 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
                 known.instead_of = None;
             }
             known.is_asked |= read.is_asked;
+            // One place that puts something else there copes with it.
+            let leaves = |read: &Read| read.need != Need::Copes || read.leaves_nothing;
+            let leaves_nothing = leaves(known) && leaves(&read);
             let is_new = read.need == Need::Copes || read.need > known.need;
             if known.need != Need::Copes && is_new {
                 known.need = read.need;
                 known.place = read.place;
             }
+            known.leaves_nothing = leaves_nothing && known.need == Need::Copes;
         }
     }
 }

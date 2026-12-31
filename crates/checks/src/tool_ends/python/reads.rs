@@ -676,11 +676,15 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
                 known.instead_of = None;
             }
             known.is_asked |= read.is_asked;
+            // One place that puts something else there copes with it.
+            let leaves = |read: &Read| read.need != Need::Copes || read.leaves_nothing;
+            let leaves_nothing = leaves(known) && leaves(&read);
             let is_new = read.need == Need::Copes || read.need > known.need;
             if known.need != Need::Copes && is_new {
                 known.need = read.need;
                 known.place = read.place;
             }
+            known.leaves_nothing = leaves_nothing && known.need == Need::Copes;
         }
     }
 }

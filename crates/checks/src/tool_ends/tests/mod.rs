@@ -1,6 +1,7 @@
 //! Both ends of AI tools, one way of writing at a time. Every way that is read has a twin that
 //! must not be, and every one that is not read must say so.
 
+mod after_a_check;
 mod apps;
 mod as_written;
 mod aside;
@@ -38,6 +39,7 @@ mod inside;
 mod insists;
 mod itself;
 mod joins;
+mod kept_outside;
 mod keys;
 mod left_out_fields;
 mod library_ecma;

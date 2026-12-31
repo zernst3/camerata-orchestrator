@@ -7,6 +7,7 @@
 
 mod asked;
 mod given;
+mod outside;
 mod quiet;
 
 use std::collections::{BTreeSet, HashSet};
@@ -188,7 +189,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 // The name alone says nothing about the fields.
                 hides_fields: !is_told && matches!(what, What::Whole | What::Calls),
                 spares_own,
-                takes: BTreeSet::new(),
+                takes: match what {
+                    What::Whole => self.read_outside(tree, at),
+                    _ => BTreeSet::new(),
+                },
             });
         }
     }
@@ -565,7 +569,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 ),
                 _ => false,
             });
-            return if gets_more {
+            let is_used_outside = what == What::Whole && self.is_used_outside(tree, name);
+            return if is_used_outside || gets_more {
                 Loose(what.is_used())
             } else {
                 Understood

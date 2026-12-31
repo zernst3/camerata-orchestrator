@@ -155,6 +155,13 @@ fn keys_in(program: &Program<'_>, at: At, left: usize) -> Option<Fields> {
             });
             names.collect()
         }
+        // `Order | null`.
+        "union_type" => {
+            let parts = tree.children(at.node);
+            let mut parts = parts.filter(|n| !matches!(tree.text(*n), "null" | "undefined"));
+            let only = parts.next()?;
+            parts.next().is_none().then(|| of(only))?
+        }
         "intersection_type" => {
             let mut all = Fields::new();
             for part in tree.children(at.node) {

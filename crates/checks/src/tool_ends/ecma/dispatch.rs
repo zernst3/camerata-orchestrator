@@ -20,6 +20,7 @@ use super::roles::{Role, Roles};
 use super::schema::is_zod_value;
 use super::second;
 use super::uses::{self, Known, Use, Uses};
+use super::wrapped;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
@@ -85,7 +86,14 @@ pub(super) fn read<'s>(
     let mut known: HashMap<&str, Vec<_>> = HashMap::new();
     // The files of code that is called with `tool.handler(args)`.
     let mut called: Vec<FileId> = Vec::new();
+    let mut wrapped = Vec::new();
     for one in own {
+        let names = Names::only([ends.described[one.tool].name.clone()]);
+        for inner in wrapped::inner(program, one.at) {
+            flow.hand(inner.function, &names);
+            called.push(inner.function.file);
+            wrapped.push(inner);
+        }
         let given = match one.by_library {
             true => Vec::new(),
             false => known
@@ -125,6 +133,7 @@ pub(super) fn read<'s>(
         let calls = given.into_iter().map(|(call, ..)| call);
         own_calls.entry(one.key).or_default().extend(calls);
     }
+    wrapped::hand(program, roles, &wrapped);
     let seconds = second::hand(&flow, roles, own, ends);
     for (function, name) in alone(&flow, given) {
         flow.gives_only(function, name);
@@ -256,7 +265,14 @@ pub(super) fn read<'s>(
             name: &tool.name,
             place: Place::of(program, one.at),
             picked_in: calls.iter().map(|call| flow.owner(*call)).collect(),
-            runs: code.into_iter().collect(),
+            runs: code
+                .into_iter()
+                .chain(
+                    wrapped::inner(program, one.at)
+                        .into_iter()
+                        .map(|i| i.function),
+                )
+                .collect(),
             lost: hidden.map(|hidden| unsure(program, hidden)),
             within: Some(one.at),
             by_library,

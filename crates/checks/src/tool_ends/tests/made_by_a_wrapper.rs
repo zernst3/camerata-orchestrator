@@ -90,3 +90,49 @@ fn a_wrapper_that_changes_the_arguments_out_of_sight_stays_open() {
     assert_eq!(lines(&found), Vec::<String>::new());
     assert!(!found.not_compared.is_empty());
 }
+
+/// One caller of the wrapper whose function is not shown changes nothing for the others.
+#[test]
+fn each_tool_brings_its_own_code() {
+    let day = "checked({}, async () => harbour.day())";
+    let told = |code: &str, days: &str| {
+        let source = format!(
+            r#"
+import {{ McpServer }} from "@modelcontextprotocol/sdk/server/mcp.js";
+import {{ z }} from "zod";
+import {{ later }} from "elsewhere";
+function checked(shape, handler) {{
+  return async (input: unknown, extra) => {{ {CHECK} }};
+}}
+const tides = {{ name: "tides", description: "t", inputSchema: {{ port: z.string(), days: {days} }},
+  handler: checked({{ port: z.string(), days: {days} }}, async (input) => {code}) }};
+const day = {{ name: "day", description: "t", inputSchema: {{}}, handler: {day} }};
+export const other = checked({{ port: z.string() }}, later);
+export function register(context: {{ server: McpServer }}) {{
+  for (const tool of [tides, day]) {{
+    context.server.registerTool(tool.name, {{ description: tool.description, inputSchema: tool.inputSchema }}, async (input, extra) => tool.handler(input, extra));
+  }}
+}}
+"#
+        );
+        let found = compared(&[("a.ts", &source)]);
+        (found.agree, lines(&found), found.not_compared.len())
+    };
+    let may = "z.number().optional()";
+    assert_eq!(told("go(input.port, input.days ?? 1)", may), (2, vec![], 0));
+    let found = told("go(input.harbour.trim(), input.days ?? 1)", may);
+    assert!(
+        found.1.len() == 1 && found.1[0].contains("harbour"),
+        "{found:?}"
+    );
+    let found = told("go(input.port, input.days.toFixed())", may);
+    assert!(
+        found.1.len() == 1 && found.1[0].contains("days"),
+        "{found:?}"
+    );
+    let found = told(
+        "go(input.port, input.days.toFixed())",
+        "z.number().default(1)",
+    );
+    assert_eq!(found, (2, vec![], 0));
+}
