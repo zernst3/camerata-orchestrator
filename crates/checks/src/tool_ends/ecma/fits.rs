@@ -3,6 +3,8 @@
 
 use super::inside::{read_inside, Inner};
 use super::insists::{insists, insists_on_key, is_filled, refuses};
+use super::keys::under_a_name;
+use super::left_out::LeftOut;
 use super::needs::need;
 use super::objects::constant;
 use super::refusals::refusals;
@@ -12,7 +14,7 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::asked::is_asked;
-use crate::tool_ends::form::{FieldUse, How, Need};
+use crate::tool_ends::form::{FieldUse, How, Insists, Need};
 
 /// Enclosing expressions and statements looked at.
 const MAX_UP: usize = 80;
@@ -79,6 +81,53 @@ impl<'s> Fits<'_, '_, 's> {
         all.extend(insists.into_iter().chain(refuses));
         all.extend(self.of_inner(read_inside(self.program, module, at)));
         all
+    }
+
+    /// What it does with the field `key` that the call at `at` takes out by its name:
+    /// `const berth = text(args, "berth"); if (!berth) throw ..`.
+    pub(super) fn taken_out(
+        &self,
+        module: &Module<'s>,
+        at: At,
+        key: &str,
+        owner: At,
+        left_out: LeftOut,
+    ) -> Vec<FieldUse> {
+        let place = Place::of(self.program, at);
+        let one = |at: At, how| FieldUse {
+            always: self.always(module, at, key, owner),
+            place: place.clone(),
+            how,
+        };
+        let without = |at_times| {
+            How::Insists(Insists {
+                kind: None,
+                missing: true,
+                no: false,
+                at_times,
+            })
+        };
+        if left_out == LeftOut::Fails {
+            return vec![one(at, without(self.is_at_times(module, at, owner)))];
+        }
+        let named = under_a_name(module, at).unwrap_or_default();
+        let places = named.iter().map(|node| At { node: *node, ..at });
+        let mut found = Vec::new();
+        for at in std::iter::once(at).chain(places) {
+            let insists = insists(self.program, at);
+            // An empty text is no `undefined`.
+            let insists =
+                insists.filter(|(i, _)| i.missing && (i.no || left_out != LeftOut::Empty));
+            if let Some((_, by)) = insists {
+                found.push(one(by, without(self.is_at_times(module, by, owner))));
+            } else if left_out == LeftOut::Nothing
+                && need(self.program, at, key) == Some(Need::Needed)
+                && !is_asked(&module.tree, at.node)
+            {
+                found.push(one(at, How::Wants));
+            }
+        }
+        found
     }
 
     /// `{ query: { sort } }` takes the field `key` apart at `at`.

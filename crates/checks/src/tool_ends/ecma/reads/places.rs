@@ -197,16 +197,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// What the tool's own code does with a field. A function it shares may expect others.
     pub(super) fn fits(&self, module: &Module<'s>, at: At, owner: At, found: &mut Found<'_>) {
-        // A function that is called for this tool alone is its own as well.
-        let is_alone = || {
-            let names = self.flow.names(at);
-            names.listed().is_some_and(|names| names.len() == 1)
-        };
-        let is_own = found.start.runs.contains(&owner)
-            || found.start.picked_in.contains(&owner)
-            || self.is_written_in_it(owner, found)
-            || is_alone();
-        if !is_own {
+        if !self.is_its_own(at, owner, found) {
             return;
         }
         let fits = Fits {
@@ -254,6 +245,49 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }
             found.uses.entry(key).or_default().extend(uses);
         }
+    }
+
+    /// The same for a field that the tool's own code has a function take out by its name, with
+    /// `args[key]` at `at`.
+    pub(super) fn fits_taken_out(&self, module: &Module<'s>, at: At, found: &mut Found<'_>) {
+        let program = self.program();
+        let on = module.tree.child(at.node, "object");
+        let role = on.and_then(|node| self.flow.roles.of(At { node, ..at }));
+        let named = named_elsewhere(program, self.flow.roles, module, at);
+        for one in named.into_iter().flat_map(|elsewhere| elsewhere.named) {
+            let (Some(left_out), Some(module)) = (one.left_out, program.module(one.by.file)) else {
+                continue;
+            };
+            let owner = self.flow.owner(one.by);
+            let is_its_own = self.flow.names(one.by).has(found.start.name)
+                && self.is_its_own(one.by, owner, found);
+            let is_given = role.as_ref();
+            if !is_its_own || !is_given.is_some_and(|role| is_of_the_model(role, &one.key)) {
+                continue;
+            }
+            let fits = Fits {
+                program,
+                roles: self.flow.roles,
+            };
+            let mut uses = fits.taken_out(module, one.by, &one.key, owner, left_out);
+            if !self.is_always_run(owner, &one.key, found, MAX_FUNCTIONS) {
+                uses.iter_mut().for_each(|one| one.always = false);
+            }
+            found.uses.entry(one.key).or_default().extend(uses);
+        }
+    }
+
+    /// Whether `owner`, around `at`, is code of this tool and no other. A function that is called
+    /// for this tool alone is.
+    fn is_its_own(&self, at: At, owner: At, found: &Found<'_>) -> bool {
+        let is_alone = || {
+            let names = self.flow.names(at);
+            names.listed().is_some_and(|names| names.len() == 1)
+        };
+        found.start.runs.contains(&owner)
+            || found.start.picked_in.contains(&owner)
+            || self.is_written_in_it(owner, found)
+            || is_alone()
     }
 
     /// The fields that `args[key]` at `at` reads in a loop over their names.

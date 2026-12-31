@@ -1,6 +1,7 @@
 //! Fields that are read by a name which stands elsewhere: `args[key]` in a function that is called
 //! with the name, in a loop over some names, or with a constant for the name.
 
+use super::left_out::{left_out, LeftOut};
 use super::listed::{names, names_of_entries};
 use super::lists_given::{each_of, lists, List};
 use super::needs::need;
@@ -19,6 +20,8 @@ pub(super) struct Named {
     pub(super) need: Need,
     /// All names of the list it stands in, when any of them will do.
     pub(super) any_of: Vec<String>,
+    /// What the call at `by` gives when the model left the field out, where that is shown.
+    pub(super) left_out: Option<LeftOut>,
 }
 
 /// The fields whose names stand elsewhere, and the calls that give a name which is not shown.
@@ -55,6 +58,7 @@ pub(super) fn named_elsewhere<'s>(
             by: at,
             need,
             any_of,
+            left_out: None,
         };
         return Some(Elsewhere {
             named: vec![one],
@@ -76,7 +80,13 @@ pub(super) fn named_elsewhere<'s>(
             by,
             need,
             any_of: Vec::new(),
+            left_out: None,
         }
+    };
+    let around = module.function_of(at.node).map(here);
+    let by_a_function = |by| {
+        let around = around.filter(|around| program.callee(by) == Some(*around))?;
+        left_out(program, by, around, at)
     };
     let mut lost = Vec::new();
     let mut listed = |lists: Vec<List>| {
@@ -99,6 +109,16 @@ pub(super) fn named_elsewhere<'s>(
                 let mut one = named(key.clone(), by);
                 if is_needed {
                     one.need = Need::Needed;
+                }
+                one.left_out = by_a_function(by);
+                match one.left_out {
+                    Some(LeftOut::Fails) => one.need = Need::Needed,
+                    // The function copes, and the caller has nothing in its hands.
+                    Some(LeftOut::Nothing) => {
+                        let need = need_under_a_name(program, by, key);
+                        one.need = need.unwrap_or(Need::Copes);
+                    }
+                    _ => {}
                 }
                 all.push(Named { any_of, ..one });
             }
@@ -269,22 +289,7 @@ fn need_under_a_name(program: &Program<'_>, at: At, key: &str) -> Option<Need> {
     if let Some(need) = need(program, at, key) {
         return Some(need);
     }
-    let module = program.module(at.file)?;
-    let tree = &module.tree;
-    let mut up = tree.parent(at.node);
-    while matches!(
-        tree.kind(up),
-        "as_expression" | "parenthesized_expression" | "non_null_expression"
-    ) {
-        up = tree.parent(up);
-    }
-    let name = tree
-        .child(up, "name")
-        .filter(|_| tree.is(up, "variable_declarator"))?;
-    let name = Some(name).filter(|name| tree.is(*name, "identifier"))?;
-    let places = module
-        .places_of(module.key_of(tree.text(name), name)?)
-        .iter();
+    let places = under_a_name(program.module(at.file)?, at)?.iter();
     let needs = places.filter_map(|node| need(program, At { node: *node, ..at }, key));
     // Code that checks it once can do without it.
     needs.reduce(
@@ -293,6 +298,23 @@ fn need_under_a_name(program: &Program<'_>, at: At, key: &str) -> Option<Need> {
             false => one.max(other),
         },
     )
+}
+
+/// Where the name stands that the value at `at` gets.
+pub(super) fn under_a_name<'m>(module: &'m Module<'_>, at: At) -> Option<&'m [NodeId]> {
+    let tree = &module.tree;
+    let mut up = tree.parent(at.node);
+    while matches!(
+        tree.kind(up),
+        "as_expression" | "parenthesized_expression" | "non_null_expression" | "await_expression"
+    ) {
+        up = tree.parent(up);
+    }
+    let name = tree
+        .child(up, "name")
+        .filter(|_| tree.is(up, "variable_declarator"))?;
+    let name = Some(name).filter(|name| tree.is(*name, "identifier"))?;
+    Some(module.places_of(module.key_of(tree.text(name), name)?))
 }
 
 fn is_loop_of(module: &Module<'_>, each: NodeId, name: &str) -> bool {

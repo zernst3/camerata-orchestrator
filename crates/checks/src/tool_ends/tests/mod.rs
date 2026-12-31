@@ -81,6 +81,7 @@ mod schema_helper;
 mod set_on_call;
 mod survived;
 mod taken_in;
+mod taken_out;
 mod takes_more;
 mod text_elsewhere;
 mod through_helpers;

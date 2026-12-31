@@ -377,6 +377,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 continue;
             }
             self.place(module, *at, is_for_it, found);
+            self.fits_taken_out(module, *at, found);
             if is_for_it {
                 self.fits(module, *at, owner, found);
             }
