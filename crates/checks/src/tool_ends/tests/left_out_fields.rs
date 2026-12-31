@@ -10,6 +10,7 @@ import {{ tool }} from "ai";
 import {{ z }} from "zod";
 export const search = tool({{ description: "s", inputSchema: z.object({{ {fields} }}), execute: async (args) => {{ {code} }} }});
 function typed(text: string) {{ return db.search("ships", {{ text }}); }}
+function same(wanted: string) {{ const all = []; for (const ship of ships) if (ship.text === wanted) all.push(ship); return all; }}
 function loose(text?: string) {{ return db.search("ships", {{ text }}); }}
 function either(text: string | undefined) {{ return db.search("ships", {{ text }}); }}
 "#
@@ -26,6 +27,7 @@ fn a_function_of_the_app_that_takes_no_missing_value_is_a_fault() {
         "return typed(args.text);",
         "const { text } = args; return typed(text);",
         "return pages.slice(Number(args.text));",
+        "return same(args.text);",
     ] {
         let found = lines(&tool(MAY, code));
         assert!(

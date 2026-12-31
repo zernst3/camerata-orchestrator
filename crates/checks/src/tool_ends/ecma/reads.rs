@@ -395,16 +395,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// The function that a tool's own code gives to a helper, when that calls one of several:
     /// `handler: inFolder(kind, (args) => ..)`.
     fn chosen(&self, choices: &[At], found: &Found<'_>) -> Option<At> {
-        let within = found.start.within?;
-        let tree = &self.program().module(within.file)?.tree;
-        let (start, end) = tree.span(within.node);
-        let mut own = choices.iter().filter(|one| {
-            one.file == within.file && {
-                let (from, to) = tree.span(one.node);
-                start <= from && to <= end
-            }
-        });
+        let mut own = choices
+            .iter()
+            .filter(|one| self.is_written_in_it(**one, found));
         own.next().copied().filter(|_| own.next().is_none())
+    }
+
+    /// Whether a function is written where the tool says what runs it.
+    fn is_written_in_it(&self, function: At, found: &Found<'_>) -> bool {
+        let within = found.start.within.filter(|at| at.file == function.file);
+        let module = self.program().module(function.file);
+        within.zip(module).is_some_and(|(within, module)| {
+            let (start, end) = module.tree.span(within.node);
+            let (from, to) = module.tree.span(function.node);
+            start <= from && to <= end
+        })
     }
 
     /// The fields a call gives one by one, when it gives nothing else of the tool call. A name that
@@ -637,6 +642,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         };
         let is_own = found.start.runs.contains(&owner)
             || found.start.picked_in.contains(&owner)
+            || self.is_written_in_it(owner, found)
             || is_alone();
         if !is_own {
             return;

@@ -40,6 +40,22 @@ pub(super) fn is_asked(tree: &Syntax<'_>, value: NodeId) -> bool {
                 {
                     return true;
                 }
+                // `one.line === line`: any value will do, a missing one as well.
+                let is_same = matches!(operator, "===" | "==" | "!==" | "!=")
+                    || tree.text(up).contains(" == ");
+                let is_code = |node| {
+                    matches!(
+                        tree.kind(node),
+                        "identifier"
+                            | "member_expression"
+                            | "attribute"
+                            | "call_expression"
+                            | "call"
+                    )
+                };
+                if is_same && tree.children(up).any(|o| o != node && is_code(o)) {
+                    return false;
+                }
             }
             "member_expression"
                 if field == "object" && tree.child(up, "optional_chain").is_some() =>

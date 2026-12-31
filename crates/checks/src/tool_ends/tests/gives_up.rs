@@ -63,6 +63,7 @@ fn a_tool_at_whose_name_the_code_gives_up_is_a_fault() {
             "",
             THROWS,
         ),
+        ("return counted(() => { if (isQuiet()) return quietly(() => run(name, args)); return run(name, args); });", "", THROWS),
         ("if (!isOpen(name)) return { error: \"unknown tool\" }; return run(name, args);", "", THROWS),
     ] {
         let (found, open) = script(handler, &switch(before, last));
@@ -134,6 +135,13 @@ fn a_helper_that_other_code_calls_too_is_no_doubt() {
     let more =
         "export async function weather() { return ask(\"/weather\", { port: \"Calais\" }); }\n";
     let run = switch("", THROWS) + more;
+    let (found, open) = script(PLAIN, &run);
+    assert!(found.len() == 1 && open == 0, "{found:?}, {open} open");
+    // The code of one tool has a second try of its own.
+    let run = switch("", THROWS).replace(
+        "case \"tides\": return ask(\"/tides\", { port: args.port });",
+        "case \"tides\": try { return await ask(\"/tides\", { port: args.port }); } catch { return ask(\"/old\", { port: args.port }); }",
+    );
     let (found, open) = script(PLAIN, &run);
     assert!(found.len() == 1 && open == 0, "{found:?}, {open} open");
     // It gets an object that is made of the arguments, from the code of one tool alone.

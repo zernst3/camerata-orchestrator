@@ -181,9 +181,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 names.listed().is_some_and(|names| names.len() == 1)
             })
         };
+        let named = self.named_in_it(&found);
         let entered = std::mem::take(&mut found.entered).into_iter();
         let mut below: Vec<(At, Option<At>)> = entered
-            .filter(|(function, _)| !known.contains(function) && is_alone(function))
+            .filter(|(function, _)| {
+                !known.contains(function) && (named.contains(function) || is_alone(function))
+            })
             .map(|(function, call)| (function, Some(call)))
             .collect();
         below.sort_unstable();
@@ -511,19 +514,28 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// The function that a tool's own code gives to a helper, when that calls one of several:
     /// `handler=guarded(save)`.
     fn chosen(&self, choices: &[At], found: &Found<'_>) -> Option<At> {
-        let within = found.start.within?;
-        let tree = self.program().tree(within.file)?;
-        let named = tree.subtree(within.node).filter_map(|node| {
-            super::dicts::function(self.program(), At { node, ..within })
-                .filter(|one| choices.contains(one))
-        });
-        let mut own: Vec<At> = named.collect();
-        own.sort_unstable();
-        own.dedup();
+        let mut own = self.named_in_it(found);
+        own.retain(|one| choices.contains(one));
         match own.as_slice() {
             [only] => Some(*only),
             _ => None,
         }
+    }
+
+    /// The functions that are named where the tool says what runs it.
+    fn named_in_it(&self, found: &Found<'_>) -> Vec<At> {
+        let within = found.start.within;
+        let tree = within.and_then(|within| self.program().tree(within.file));
+        let Some((within, tree)) = within.zip(tree) else {
+            return Vec::new();
+        };
+        let named = tree
+            .subtree(within.node)
+            .filter_map(|node| super::dicts::function(self.program(), At { node, ..within }));
+        let mut own: Vec<At> = named.collect();
+        own.sort_unstable();
+        own.dedup();
+        own
     }
 
     /// The fields a call gives one by one. A name that only holds a field when another tool runs

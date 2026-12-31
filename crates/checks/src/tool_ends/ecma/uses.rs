@@ -379,6 +379,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     if tree.is(around, "arguments") {
                         return self.argument(module, here(up), what, true);
                     }
+                    // `{ role, content, ...(calls && { tool_calls: calls }) }`.
+                    if held && self.is_message(&members(self.program(), here(around))) {
+                        return Understood;
+                    }
                     held = true;
                     node = around;
                     continue;

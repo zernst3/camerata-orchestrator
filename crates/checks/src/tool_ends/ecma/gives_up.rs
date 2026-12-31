@@ -270,9 +270,10 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
         let mut open = vec![owner];
         let mut seen = HashSet::from([owner]);
         while let Some(function) = open.pop() {
-            for call in flow.roles.callers_of(function) {
-                let from = flow.owner(*call);
-                callers.push((from, *call));
+            // Before that there is no tool call that anything could answer.
+            for call in flow.calls_with_a_role(function) {
+                let from = flow.owner(call);
+                callers.push((from, call));
                 if seen.len() < MAX_FUNCTIONS && seen.insert(from) {
                     open.push(from);
                 }
@@ -293,13 +294,10 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
         let mut seen = HashSet::new();
         let mut is_met = false;
         while let Some(at) = open.pop() {
-            if self.is_a_way_out(at) {
-                return false;
-            }
             let function = self.flow.owner(at);
             if function == self.owner {
                 // Another handler of the same file is not on the way.
-                if !self.is_at_home(at) {
+                if !self.is_at_home(at) || self.is_a_way_out(at) {
                     return false;
                 }
                 is_met = true;
@@ -307,19 +305,28 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
             }
             let ways = self.callers.iter().filter(|(from, _)| *from == function);
             let mut is_around = false;
+            // `counted(() => run(name, args))` has the call inside.
+            let holds_one = ways.clone().any(|(_, call)| self.is_in(at, *call));
             for (_, call) in ways {
                 is_around = true;
-                if !self.is_beside(at, *call) || self.are_apart(at, *call) {
+                if !holds_one && (!self.is_beside(at, *call) || self.are_apart(at, *call)) {
                     return false;
                 }
+            }
+            if is_around && self.is_a_way_out(at) {
+                return false;
             }
             is_met |= is_around;
             if is_around || !seen.insert(function) || seen.len() > MAX_FUNCTIONS {
                 continue;
             }
-            let from = self.flow.calls_with_a_role(function);
+            let mut from = self.flow.calls_with_a_role(function);
+            let is_by_name = self.flow.is_run_by_name(function);
+            if from.is_empty() && !is_by_name {
+                from.extend(self.flow.roles.callers_of(function));
+            }
             // The code of another tool. One that nobody is seen to call may run for any reason.
-            match self.flow.is_run_by_name(function) {
+            match is_by_name {
                 true => is_met = true,
                 false if from.is_empty() => return false,
                 false => {}
@@ -333,12 +340,14 @@ impl<'f, 'a, 'p, 's> Around<'f, 'a, 'p, 's> {
         self.is_in(self.home, at)
     }
 
-    /// Whether `at` is written in the same function as `call`, or in one inside it.
+    /// Whether one of `at` and `call` is written in the function of the other, or inside it.
     fn is_beside(&self, at: At, call: At) -> bool {
-        match home_of(self.flow, call) {
-            Some(around) => self.is_in(around, at),
-            None => at.file == call.file,
-        }
+        let is_around = |one, other| match home_of(self.flow, one) {
+            Some(around) => self.is_in(around, other),
+            None => false,
+        };
+        let is_loose = home_of(self.flow, call).is_none() && at.file == call.file;
+        is_loose || is_around(call, at) || is_around(at, call)
     }
 
     fn is_in(&self, around: At, at: At) -> bool {

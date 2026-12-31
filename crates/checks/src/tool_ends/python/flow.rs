@@ -183,8 +183,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     }
 
     /// The calls that give a function something of a tool call: `find(args)`, and
-    /// `find({"port": args["port"]})`. All of its calls where none is seen to
-    /// and no table runs it.
+    /// `find({"port": args["port"]})`.
     pub(super) fn calls_with_a_role(&self, function: At) -> Vec<At> {
         let is_inner = self.is_inner(function);
         let calls = self.roles.callers(function);
@@ -199,11 +198,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                     parts.any(|node| self.roles.of(At { node, ..**call }).is_some())
                 })
         };
-        let found: Vec<At> = calls.iter().filter(gives).copied().collect();
-        if found.is_empty() && !self.tables.borrow().contains_key(&function) {
-            return calls.to_vec();
-        }
-        found
+        calls.iter().filter(gives).copied().collect()
     }
 
     /// Whether a table or a library runs `function` for tools it has by their names.
