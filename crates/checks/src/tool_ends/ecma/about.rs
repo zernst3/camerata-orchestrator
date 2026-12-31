@@ -145,11 +145,22 @@ fn base(program: &Program<'_>, name: &str, call: At, first: Option<At>) -> About
             None => About::default(),
         },
         "literal" => match first.and_then(|text| constant(program, text)) {
-            Some(text) => one_of(Some(BTreeSet::from([text]))),
-            None => About::default(),
+            Some(text) => About {
+                is_set: true,
+                ..one_of(Some(BTreeSet::from([text])))
+            },
+            // `z.literal(true)`, and not a list of several.
+            None => About {
+                is_set: first.is_some_and(|one| is_yes_or_no(program, one)),
+                ..About::default()
+            },
         },
         _ => About::default(),
     }
+}
+
+fn is_yes_or_no(program: &Program<'_>, at: At) -> bool {
+    matches!(program.text(at), "true" | "false")
 }
 
 /// Every text of a list the code writes out in full.
@@ -180,6 +191,7 @@ pub(super) fn of_json(program: &Program<'_>, value: At, may_miss: bool) -> About
         return about;
     };
     let parts = members(program, schema);
+    about.is_set = parts.get("const").is_some();
     let Some(kind) = parts.get("type").and_then(|kind| constant(program, kind)) else {
         return about;
     };

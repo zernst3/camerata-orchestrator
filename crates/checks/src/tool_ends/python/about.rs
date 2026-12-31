@@ -24,6 +24,7 @@ pub(super) fn of_json(program: &PythonProgram<'_>, schema: At, may_miss: bool) -
         return about;
     };
     let parts = members(program, schema);
+    about.is_set = parts.get("const").is_some();
     let Some(kind) = parts.get("type").and_then(|kind| program.text(kind)) else {
         return about;
     };
@@ -162,6 +163,7 @@ fn plain(kind: &str) -> About {
         _ => (None, None),
     };
     About {
+        is_set: name == "Literal" && inner.is_some_and(|inner| split(inner, ',').len() == 1),
         kind,
         values,
         ..About::default()

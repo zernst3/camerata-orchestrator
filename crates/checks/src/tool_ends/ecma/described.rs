@@ -428,7 +428,7 @@ impl<'s> Reader<'_, 's> {
                     tool: self.ends.described.len(),
                     key,
                     at,
-                    object: None,
+                    object: Some(code).filter(|code| self.program.kind(*code) == "object"),
                     by_library: false,
                     within: None,
                 });

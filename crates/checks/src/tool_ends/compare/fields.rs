@@ -247,6 +247,8 @@ impl<'a> Comparison<'a> {
         let reads_any = runs.iter().any(|run| !run.reads.is_empty());
         let mut lost: Vec<String> = Vec::new();
         let mut may_be_gone: Option<&Place> = None;
+        // The model says yes to something, and what checks the arguments refuses all else.
+        let mut is_only_a_yes = true;
         for field in needed {
             let is_read = runs.iter().any(|run| run.reads.contains_key(field));
             let is_told = same_name
@@ -260,6 +262,8 @@ impl<'a> Comparison<'a> {
             {
                 is_silent = false;
                 lost.push(format!("`{field}`"));
+                let mut about = same_name.iter().map(|d| d.fields.about.get(field));
+                is_only_a_yes &= about.all(|about| about.is_some_and(|about| about.is_set));
                 may_be_gone = may_be_gone.or(places.get(field.as_str()));
                 may_be_gone = may_be_gone.or(renamed
                     .as_ref()
@@ -291,7 +295,7 @@ impl<'a> Comparison<'a> {
                     "the model must give {}, and the code that runs the tool in {run} never reads {them}{unless}",
                     lost.join(", ")
                 ),
-                is_likely: reads_any && may_be_gone.is_none(),
+                is_likely: reads_any && may_be_gone.is_none() && !is_only_a_yes,
                 stuck: None,
             });
         }

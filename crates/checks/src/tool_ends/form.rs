@@ -60,6 +60,8 @@ pub struct About {
     pub kind: Option<ValueKind>,
     /// The only texts the model may give, when they are listed.
     pub values: Option<BTreeSet<String>>,
+    /// Only one value is allowed, so that the model says yes to something: `confirm: true`.
+    pub is_set: bool,
     /// It takes other kinds as well, and makes this one of them: `z.coerce.number()`.
     pub takes_all: bool,
     /// The fields inside it, when the description shows all of them.
