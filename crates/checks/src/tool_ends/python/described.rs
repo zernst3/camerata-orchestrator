@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::about;
+use super::asked;
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
 use super::documented::another_name;
 use super::library_calls;
@@ -126,6 +127,7 @@ pub(super) fn read<'s>(
     let copies: Vec<Place> = copies.iter().map(|at| program.place(*at)).collect();
     let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);
     reader.ends.unread.retain(|one| !is_copy(one));
+    reader.ends.asked = asked::read(program, &reader.known, &reader.ends.described);
     let given = reader.given();
     let tables = reader.tables();
     (reader.ends, reader.own, given, tables)

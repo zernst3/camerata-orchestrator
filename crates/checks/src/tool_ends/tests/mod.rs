@@ -66,6 +66,7 @@ mod survived;
 mod taken_in;
 mod through_helpers;
 mod told_and_made;
+mod told_to_use;
 mod trial;
 mod turns;
 mod two_schemas;

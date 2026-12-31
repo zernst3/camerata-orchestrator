@@ -7,8 +7,9 @@ use super::objects::{constant, members, object};
 use super::sets::Sets;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, Program};
+use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::Place;
+use crate::tool_ends::asked::keeps_its_items;
 use crate::tool_ends::compare::words;
 use crate::tool_ends::form::{Answer, Asked, RunBy, ToolEnds};
 
@@ -111,24 +112,61 @@ fn beside(
     for node in tree.subtree(node) {
         asked.extend(one_name(program, module, here(node)));
     }
-    let set = sets.of(tools);
-    given.extend(set.names.iter().cloned());
+    let (names, whole) = in_a_list(program, tools).unwrap_or_else(|| {
+        let set = sets.of(tools);
+        given.extend(set.names.iter().cloned());
+        (set.names, set.whole)
+    });
     // Something else may be called `tools`, too.
-    if set.names.is_empty() {
+    if names.is_empty() {
         return;
     }
     for (name, place) in asked {
-        if set.names.contains(&name) {
+        if names.contains(&name) {
             continue;
         }
         ends.asked.push(Asked {
             name,
             place: Place::of(program, place),
             tools: Place::of(program, tools),
-            names: set.names.clone(),
-            whole: set.whole,
+            names: names.clone(),
+            whole,
         });
     }
+}
+
+/// The names of the tools in a list, `[{ type: "function", function: { name } }]`, and whether
+/// those are all. `None`: it is no list.
+fn in_a_list(program: &Program<'_>, tools: At) -> Option<(BTreeSet<String>, bool)> {
+    let Value::Code(list) = program.value(tools) else {
+        return None;
+    };
+    let tree = &program.module(list.file)?.tree;
+    let of_one = |node| {
+        let parts = members(program, object(program, At { node, ..list })?);
+        let inner = parts.get("function").and_then(|at| object(program, at));
+        let name = match inner {
+            Some(inner) => members(program, inner).get("name"),
+            None => parts.get("name"),
+        };
+        constant(program, name?)
+    };
+    let all = tree
+        .is(list.node, "array")
+        .then(|| tree.children(list.node));
+    let all: Vec<Option<String>> = all?.map(of_one).collect();
+    let is_plain = |file| {
+        program.module(file).is_some_and(|module| {
+            let node = program.module(tools.file).map(|m| (m, m.bare(tools.node)));
+            node.is_none_or(|(m, node)| {
+                !m.tree.kind(node).contains("identifier")
+                    || keeps_its_items(&module.tree, m.tree.text(node))
+            })
+        })
+    };
+    let stays = is_plain(list.file) && is_plain(tools.file);
+    let whole = stays && all.iter().all(Option::is_some);
+    Some((all.into_iter().flatten().collect(), whole))
 }
 
 /// The name in `{ type: "tool", toolName: "x" }`, `hasToolCall("x")` and `call.toolName === "x"`.
@@ -138,11 +176,21 @@ fn one_name(program: &Program<'_>, module: &Module<'_>, at: At) -> Option<(Strin
     let named = match tree.kind(at.node) {
         "pair" => {
             let key = plain_key(tree.text(tree.child(at.node, "key")?));
-            let is_choice = key == "toolChoice";
+            // `tool_choice: { type: "function", function: { name: "x" } }`.
+            let is_choice = matches!(key, "toolChoice" | "tool_choice");
             let choice = object(program, here(tree.child(at.node, "value")?));
             choice.filter(|_| is_choice).and_then(|choice| {
                 let parts = members(program, choice);
-                parts.get("toolName")
+                let kind = parts.get("type").and_then(|kind| constant(program, kind));
+                let names_one = matches!(kind.as_deref(), Some("tool" | "function" | "custom"));
+                let inner = parts
+                    .get("function")
+                    .and_then(|inner| object(program, inner));
+                let name = match inner {
+                    Some(inner) => members(program, inner).get("name"),
+                    None => parts.get("name"),
+                };
+                parts.get("toolName").or(name.filter(|_| names_one))
             })?
         }
         "call_expression" => {

@@ -83,3 +83,33 @@ pub(super) fn is_asked(tree: &Syntax<'_>, value: NodeId) -> bool {
     }
     false
 }
+
+/// Whether a list keeps the tools it was written with, as far as the uses of its name in one file
+/// say.
+pub(super) fn keeps_its_items(tree: &Syntax<'_>, name: &str) -> bool {
+    let mut uses = tree.subtree(tree.root()).filter(|node| {
+        matches!(
+            tree.kind(*node),
+            "identifier" | "shorthand_property_identifier"
+        ) && tree.text(*node) == name
+    });
+    uses.all(|node| {
+        let up = tree.parent(node);
+        let field = tree.field(node);
+        match tree.kind(up) {
+            "variable_declarator" => field == "name",
+            "assignment" => field == "left",
+            "pair" => field == "value" && is_tools(tree, tree.child(up, "key")),
+            "keyword_argument" => field == "name" || is_tools(tree, tree.child(up, "name")),
+            // `{ messages, tools }`.
+            "object" => name == "tools",
+            "import_specifier" | "export_specifier" | "dotted_name" => true,
+            "for_in_statement" | "for_statement" | "for_in_clause" => field == "right",
+            _ => false,
+        }
+    })
+}
+
+fn is_tools(tree: &Syntax<'_>, key: Option<NodeId>) -> bool {
+    key.is_some_and(|key| tree.text(key).trim_matches(['"', '\'']) == "tools")
+}
