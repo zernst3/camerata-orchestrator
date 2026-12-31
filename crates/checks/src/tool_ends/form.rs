@@ -92,6 +92,8 @@ pub enum How {
         /// `value?.name`: it copes when there is none.
         guarded: bool,
     },
+    /// It uses the value in some other way that a missing one does not allow.
+    Wants,
     /// It holds the value against this text.
     Is(String),
     /// One of several texts it leaves out: `kind !== "a" && kind !== "b"`.
@@ -262,6 +264,8 @@ pub enum Need {
     SetAtTimes,
     /// It gives the field to code that is not read, which may do without it.
     HandedOn,
+    /// It works on the field as if it were there, but in code that is not read, or in a text.
+    Taken,
     /// It uses the field as if it were there.
     Needed,
 }
@@ -275,6 +279,8 @@ pub struct Read {
     pub instead_of: Option<String>,
     /// The code can do without it and goes on with nothing in its place: `args.get("id")`.
     pub leaves_nothing: bool,
+    /// Some code asks whether it is there.
+    pub is_asked: bool,
     /// A parameter that a call names, so that it fails with any other name: `run(**args)`.
     pub is_parameter: bool,
 }
@@ -286,6 +292,7 @@ impl Read {
             place,
             instead_of: None,
             leaves_nothing: false,
+            is_asked: false,
             is_parameter: false,
         }
     }

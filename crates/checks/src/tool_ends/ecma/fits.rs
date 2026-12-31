@@ -2,6 +2,7 @@
 //! says about its value: a method it calls, a text it waits for.
 
 use super::insists::{insists, insists_on_key, is_filled, refuses};
+use super::needs::need;
 use super::objects::constant;
 use super::refusals::refusals;
 use super::roles::{Role, Roles};
@@ -9,7 +10,8 @@ use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
-use crate::tool_ends::form::{FieldUse, How};
+use crate::tool_ends::asked::is_asked;
+use crate::tool_ends::form::{FieldUse, How, Need};
 
 /// Enclosing expressions and statements looked at.
 const MAX_UP: usize = 80;
@@ -49,6 +51,14 @@ impl<'s> Fits<'_, '_, 's> {
                 how: How::Insists(insists),
             }
         });
+        let wants = || {
+            let is_asked = is_asked(&module.tree, at.node);
+            (!is_asked && need(self.program, at, key) == Some(Need::Needed)).then(|| FieldUse {
+                always: self.always(module, at, key, owner),
+                place: place.clone(),
+                how: How::Wants,
+            })
+        };
         let is_field = |at| match self.roles.of(at) {
             Some(Role::Field(other, _)) => other == key,
             _ => false,
@@ -61,7 +71,12 @@ impl<'s> Fits<'_, '_, 's> {
                 place: place.clone(),
                 how: How::Refuses(texts),
             });
-        uses.chain(insists).chain(refuses).collect()
+        let mut all: Vec<FieldUse> = uses.collect();
+        if all.is_empty() {
+            all.extend(wants());
+        }
+        all.extend(insists.into_iter().chain(refuses));
+        all
     }
 
     /// `{ query: { sort } }` takes the field `key` apart at `at`.

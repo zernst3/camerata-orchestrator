@@ -238,7 +238,7 @@ fn a_needed_field_nobody_reads_is_the_other_end_only_when_the_code_shows_all_it_
 fn a_handler_beside_its_description_is_held_against_its_fields() {
     let tool = |field: &str| {
         format!(
-            r#"export const tools = [{{ name: "get_order", input_schema: {{ type: "object", properties: {{ orderId: {{ type: "string" }} }} }}, handler: async ({{ {field} }}) => orders.load({field}) }}];
+            r#"export const tools = [{{ name: "get_order", input_schema: {{ type: "object", properties: {{ orderId: {{ type: "string" }} }}, required: ["orderId"] }}, handler: async ({{ {field} }}) => orders.load({field}) }}];
 for (const block of response.content) {{
   if (block.type === "tool_use") tools.find((tool) => tool.name === block.name).handler(block.input);
 }}"#

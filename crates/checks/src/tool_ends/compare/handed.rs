@@ -29,7 +29,7 @@ impl<'a> Comparison<'a> {
         let known = self.found.differences.len();
         for run in runs {
             for (field, read) in &run.reads {
-                let is_sure = read.need == Need::Needed
+                let is_sure = read.need >= Need::Taken
                     && read.instead_of.is_none()
                     && is_before(run, &read.place);
                 let has = |d: &&Described| d.fields.needed.contains_key(field);

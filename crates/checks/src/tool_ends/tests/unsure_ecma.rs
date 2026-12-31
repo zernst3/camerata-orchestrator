@@ -132,7 +132,7 @@ fn keys_the_app_adds_and_does_not_show_leave_the_fields_open() {
 fn a_method_of_the_arguments_is_no_field() {
     let run = |ask: &str| {
         format!(
-            "const both = args.orderId.length + args.amount;\nif (name === \"get_order\") {{ if ({ask}) save(args.note); return orders.load(args.orderId); }}\nif (name === \"refund_order\") return pay(args.orderId, args.amount);"
+            "const both = args.orderId.length + args.amount;\nif (name === \"get_order\") {{ if ({ask}) save({{ note: args.note }}); return orders.load(args.orderId); }}\nif (name === \"refund_order\") return pay(args.orderId, args.amount);"
         )
     };
     silent(&with(&run("args.hasOwnProperty(\"note\")")), 2);

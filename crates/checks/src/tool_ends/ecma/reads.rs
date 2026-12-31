@@ -26,6 +26,7 @@ use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
 use crate::tool_ends::arms::are_apart;
+use crate::tool_ends::asked::is_asked;
 use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
@@ -465,6 +466,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
         let mut read = |key: &str, need: Need, at: At| {
             let mut read = Read::new(need, Place::of(program, at));
+            read.is_asked = is_asked(&module.tree, at.node);
             if is_for_it || need == Need::Copes {
                 if need != Need::Copes {
                     read.instead_of = instead_of(self.flow, at, key);
@@ -482,7 +484,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 None => Need::Copes,
             };
             // Asked for in a loop, what comes of it is said by the code that reads it.
-            let is_told = keys.len() == 1 || need == Need::Needed;
+            let is_told = keys.len() == 1 || need >= Need::Taken;
             for key in keys.into_iter().filter(|_| is_told) {
                 read(&key, need, at);
             }
@@ -900,6 +902,7 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
             if known.instead_of != read.instead_of {
                 known.instead_of = None;
             }
+            known.is_asked |= read.is_asked;
             let is_new = read.need == Need::Copes || read.need > known.need;
             if known.need != Need::Copes && is_new {
                 known.need = read.need;

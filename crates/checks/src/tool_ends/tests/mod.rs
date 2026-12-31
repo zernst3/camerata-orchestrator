@@ -28,6 +28,7 @@ mod insists;
 mod itself;
 mod joins;
 mod keys;
+mod left_out_fields;
 mod library_ecma;
 mod makers_python;
 mod many;
@@ -86,7 +87,7 @@ fn reads(run: &Run) -> String {
         .iter()
         .map(|(name, read)| {
             let mark = match read.need {
-                Need::Needed => '!',
+                Need::Needed | Need::Taken => '!',
                 Need::HandedOn => '~',
                 Need::OfOthers => '|',
                 Need::SetAtTimes => '=',

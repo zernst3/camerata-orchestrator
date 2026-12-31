@@ -31,6 +31,7 @@ use crate::client_server::Place;
 use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
 use crate::tool_ends::added::By;
 use crate::tool_ends::arms::are_apart;
+use crate::tool_ends::asked::is_asked;
 use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{
     About, Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With,
@@ -631,6 +632,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     let mut read = Read::new(given_by(Some(by), need), program.place(at));
                     read.instead_of = instead_of(self.flow, at, &key);
                     read.leaves_nothing = leaves_nothing(program, at);
+                    read.is_asked = is_asked(tree, at.node);
                     found.add(&key, read, is_for_it);
                 }
             }
@@ -1036,6 +1038,7 @@ fn add(reads: &mut BTreeMap<String, Read>, key: &str, read: Read) {
             if known.instead_of != read.instead_of {
                 known.instead_of = None;
             }
+            known.is_asked |= read.is_asked;
             let is_new = read.need == Need::Copes || read.need > known.need;
             if known.need != Need::Copes && is_new {
                 known.need = read.need;

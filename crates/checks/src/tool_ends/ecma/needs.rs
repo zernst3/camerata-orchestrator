@@ -210,9 +210,8 @@ fn goes_on(
                 let is_asked = tree.child(up, "optional_chain").is_some();
                 return Some(if is_asked { Need::Copes } else { Need::Needed });
             }
-            "call_expression" | "new_expression" | "template_substitution" => {
-                return Some(Need::Needed);
-            }
+            "template_substitution" => return Some(Need::Taken),
+            "call_expression" | "new_expression" => return Some(Need::Needed),
             "for_in_statement" if field == "right" => return Some(Need::Needed),
             // `args.limit ??= 10`.
             "augmented_assignment_expression" if field == "left" => {
@@ -261,7 +260,8 @@ fn goes_on(
 /// wherever it goes.
 fn ends(converted: Option<Converted>) -> Need {
     match converted {
-        Some(_) => Need::Needed,
+        Some(Converted::Number) => Need::Needed,
+        Some(Converted::Text) => Need::Taken,
         None => Need::HandedOn,
     }
 }
@@ -438,7 +438,7 @@ fn as_argument(
     Goes::Into(Some(match last {
         "Boolean" | "isArray" | "isNaN" | "isInteger" | "isSafeInteger" | "isFinite" => Need::Copes,
         "push" | "stringify" | "unshift" => ends(converted),
-        _ if index == 0 => Need::Needed,
+        _ if index == 0 && converted.is_none() => Need::Taken,
         _ => ends(converted),
     }))
 }

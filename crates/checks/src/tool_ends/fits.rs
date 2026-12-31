@@ -82,7 +82,7 @@ pub(super) enum Unless {
     /// The model gets to read what was wrong, so somebody may want it so. A person decides.
     Wanted,
     /// Nobody can tell, for this reason.
-    Open(&'static str),
+    Open(String),
 }
 
 /// The misfits of the fields that every description of the tool has.
@@ -90,6 +90,9 @@ pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
     let mut found: Vec<Misfit> = Vec::new();
     for run in runs {
         for (field, uses) in &run.uses {
+            let is_asked = runs
+                .iter()
+                .any(|run| run.reads.get(field).is_some_and(|read| read.is_asked));
             let Some(about) = said(same_name, field) else {
                 continue;
             };
@@ -99,12 +102,70 @@ pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
                     .is_none_or(|read| read.need == Need::Copes && !read.leaves_nothing)
             });
             // Two ways to the same code have the same misfit.
-            let one = misfit(field, about, uses, copes);
+            let one = misfit(field, about, uses, (copes, is_asked));
             let is_known = |one: &Misfit| found.iter().any(|known| known.is_like(one));
             found.extend(one.filter(|one| !is_known(one)));
         }
     }
+    let mut left_out = used_as_given(same_name, runs);
+    left_out.retain(|(field, _)| {
+        !found
+            .iter()
+            .any(|one| about_field(&one.kind) == Some(field))
+    });
+    if let Some((field, place)) = left_out.first() {
+        let names: Vec<String> = left_out
+            .iter()
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
+        let (them, are) = match names.len() {
+            1 => ("it", "it is"),
+            _ => ("them", "they are"),
+        };
+        let reason = format!(
+            "the model may leave out {}, and the code uses {them} without asking whether {are} there",
+            names.join(", ")
+        );
+        found.push(Misfit {
+            kind: Kind::MayBeMissing {
+                field: (*field).to_string(),
+            },
+            place: (*place).clone(),
+            unless: Some(Unless::Open(reason)),
+        });
+    }
     found
+}
+
+/// The fields that the model may leave out and that the code uses all the same, each with the first
+/// place. What comes of it there is not known: `url.searchParams.append("q", args.q)`.
+fn used_as_given<'a>(same_name: &[&Described], runs: &[&'a Run]) -> Vec<(&'a str, &'a Place)> {
+    let mut found: Vec<(&str, &Place)> = Vec::new();
+    for (field, read) in runs.iter().flat_map(|run| &run.reads) {
+        let may_miss = said(same_name, field).is_some_and(|about| about.may_miss);
+        let everywhere = || {
+            let mut reads = runs.iter().filter_map(|run| run.reads.get(field));
+            reads.all(|read| read.need == Need::Taken && !read.is_asked)
+        };
+        let is_new = !found.iter().any(|(known, _)| known == field);
+        if may_miss && read.need == Need::Taken && is_new && everywhere() {
+            found.push((field, &read.place));
+        }
+    }
+    found
+}
+
+/// The field a misfit is about.
+fn about_field(kind: &Kind) -> Option<&str> {
+    match kind {
+        Kind::MayBeMissing { field }
+        | Kind::RefusedWithout { field }
+        | Kind::OtherKind { field, .. }
+        | Kind::KindRefused { field, .. }
+        | Kind::ValueRefused { field, .. }
+        | Kind::NoSuchValue { field, .. } => Some(field),
+        _ => None,
+    }
 }
 
 /// What the descriptions say about a field, when they all say the same.
@@ -114,7 +175,12 @@ fn said<'a>(same_name: &[&'a Described], field: &str) -> Option<&'a About> {
     all.all(|other| other == Some(first)).then_some(first)
 }
 
-fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<Misfit> {
+fn misfit(
+    field: &str,
+    about: &About,
+    uses: &[FieldUse],
+    (copes, is_asked): (bool, bool),
+) -> Option<Misfit> {
     let field = field.to_string();
     let certain = |kind, place: &Place| {
         Some(Misfit {
@@ -184,7 +250,7 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         return Some(Misfit {
             kind,
             place: open.map_or(place, |(one, _)| &one.place).clone(),
-            unless: open.map(|(_, reason)| Unless::Open(reason)),
+            unless: open.map(|(_, reason)| Unless::Open(reason.to_string())),
         });
     }
     let refused_text = about.values.as_ref().and_then(|values| {
@@ -228,7 +294,7 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         matches!(
             one.how,
             How::Takes { guarded: false, .. } | How::Checked { needed: true, .. }
-        )
+        ) || (one.how == How::Wants && !is_asked)
     };
     let gives_up = uses
         .iter()
@@ -290,7 +356,7 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
     let reason = goes_on(first);
     let open = reason
         .filter(|_| fails.all(|one| goes_on(one).is_some()))
-        .map(Unless::Open);
+        .map(|reason| Unless::Open(reason.to_string()));
     let unless = always.is_none().then(|| match open {
         Some(open) => open,
         None => Unless::Known(behind_another(&field)),

@@ -63,7 +63,6 @@ fn a_field_that_may_be_left_out_and_is_used_as_if_it_were_there() {
         "return args.text ? find(args.text.trim()) : null;",
         "return args.text && find(args.text.trim());",
         "const { text = \"\" } = args; return find(text.trim());",
-        "return find(args.text);",
     ] {
         is_quiet(may, code);
     }
