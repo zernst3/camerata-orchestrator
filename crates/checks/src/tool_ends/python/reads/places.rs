@@ -32,7 +32,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let need = match left_out {
                     Some(left_out) if is_for_it => {
                         let owner = self.flow.owner(call);
-                        let uses = self.fits_taken_out(call, owner, &key, left_out, found);
+                        let uses = self.fits_taken_out(call, (owner, false), &key, left_out, found);
                         let ends = matches!(left_out, LeftOut::Breaks | LeftOut::Refuses);
                         match uses.iter().any(|one| ends || one.how == How::Wants) {
                             true => Need::Needed,
@@ -99,6 +99,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let fits = Fits {
                     program,
                     roles: self.flow.roles,
+                    is_shared: false,
                     function: owner,
                     fields: BTreeSet::new(),
                 };
@@ -154,11 +155,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
     }
 
     /// What the code around `call` does with a field that the function it calls takes out by its
-    /// name.
+    /// name. That code stands in `owner`, and other tools may run it as well.
     pub(super) fn fits_taken_out(
         &self,
         call: At,
-        owner: At,
+        (owner, is_shared): (At, bool),
         key: &str,
         left_out: LeftOut,
         found: &Found<'_>,
@@ -170,6 +171,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let fits = Fits {
             program,
             roles: self.flow.roles,
+            is_shared,
             function: owner,
             fields: BTreeSet::new(),
         };
@@ -177,6 +179,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         if !self.is_always_run(owner, key, found, MAX_FUNCTIONS) {
             uses.iter_mut().for_each(|one| one.always = false);
         }
+        uses.retain(|one| !is_shared || one.is_refused_without());
         uses
     }
 
@@ -204,7 +207,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// are one each.
     pub(super) fn fits(
         &self,
-        function: At,
+        (function, is_shared): (At, bool),
         fields: &[Parameter<'s>],
         name: &str,
         uses: &mut BTreeMap<String, Vec<FieldUse>>,
@@ -216,6 +219,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let fits = Fits {
             program,
             roles: self.flow.roles,
+            is_shared,
             function,
             fields: fields.iter().map(|p| p.name).collect(),
         };
@@ -368,7 +372,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             place: run.place.clone(),
             reason: reason.to_string(),
         });
-        self.fits(function, &fields, name, &mut run.uses);
+        self.fits((function, false), &fields, name, &mut run.uses);
         run
     }
 }

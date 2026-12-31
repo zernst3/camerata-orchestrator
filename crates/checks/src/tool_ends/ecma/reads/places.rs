@@ -133,6 +133,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let fits = Fits {
                     program,
                     roles: self.flow.roles,
+                    is_shared: false,
                 };
                 for (key, needed) in fields.needed {
                     let Some(by) = added.by(&key) else {
@@ -195,14 +196,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
         (is_it && self.flow.names(call).has(name)).then_some(call)
     }
 
-    /// What the tool's own code does with a field. A function it shares may expect others.
+    /// What the tool's own code does with a field. A function it shares may expect others: it only
+    /// says which field nobody may leave out.
     pub(super) fn fits(&self, module: &Module<'s>, at: At, owner: At, found: &mut Found<'_>) {
-        if !self.is_its_own(at, owner, found) {
+        let is_shared = !self.is_its_own(at, owner, found);
+        if is_shared && !self.always_comes_by(owner, found, MAX_FUNCTIONS) {
             return;
         }
         let fits = Fits {
             program: self.program(),
             roles: self.flow.roles,
+            is_shared,
         };
         let mut all: Vec<(String, Vec<FieldUse>)> = Vec::new();
         match self.flow.roles.of(at) {
@@ -243,6 +247,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     && (!matches!(one.how, How::Refuses(_))
                         || self.is_always_run(owner, NO_FIELD, found, MAX_FUNCTIONS));
             }
+            uses.retain(|one| !is_shared || one.is_refused_without());
             found.uses.entry(key).or_default().extend(uses);
         }
     }
@@ -259,20 +264,23 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 continue;
             };
             let owner = self.flow.owner(one.by);
-            let is_its_own = self.flow.names(one.by).has(found.start.name)
-                && self.is_its_own(one.by, owner, found);
+            let is_shared = !self.is_its_own(one.by, owner, found);
+            let is_run = self.flow.names(one.by).has(found.start.name)
+                && (!is_shared || self.always_comes_by(owner, found, MAX_FUNCTIONS));
             let is_given = role.as_ref();
-            if !is_its_own || !is_given.is_some_and(|role| is_of_the_model(role, &one.key)) {
+            if !is_run || !is_given.is_some_and(|role| is_of_the_model(role, &one.key)) {
                 continue;
             }
             let fits = Fits {
                 program,
                 roles: self.flow.roles,
+                is_shared,
             };
             let mut uses = fits.taken_out(module, one.by, &one.key, owner, left_out);
             if !self.is_always_run(owner, &one.key, found, MAX_FUNCTIONS) {
                 uses.iter_mut().for_each(|one| one.always = false);
             }
+            uses.retain(|one| !is_shared || one.is_refused_without());
             found.uses.entry(one.key).or_default().extend(uses);
         }
     }

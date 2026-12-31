@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use super::acts::Acts;
 use super::answers::answers_all;
+use super::comes_by::comes_by;
 use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
 use super::given_anew::{holds, Holds};
@@ -197,10 +198,15 @@ impl<'s> Runner<'_, '_, '_, 's> {
         };
         let named = self.named_in_it(&found);
         let entered = std::mem::take(&mut found.entered).into_iter();
-        let mut below: Vec<(At, Option<At>)> = entered
-            .filter(|(function, _)| {
-                !known.contains(function) && (named.contains(function) || is_alone(function))
-            })
+        let entered = entered.filter(|(function, _)| !known.contains(function));
+        let (its_own, shared): (Vec<_>, Vec<_>) =
+            entered.partition(|(function, _)| named.contains(function) || is_alone(function));
+        let shared: BTreeMap<At, At> = shared
+            .into_iter()
+            .filter(|(function, _)| self.always_comes_by(*function, &found, MAX_FUNCTIONS))
+            .collect();
+        let mut below: Vec<(At, Option<At>)> = its_own
+            .into_iter()
             .map(|(function, call)| (function, Some(call)))
             .collect();
         below.sort_unstable();
@@ -208,19 +214,26 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let is_own = |owner: &At| known.contains(owner) || below.iter().any(|(at, _)| at == owner);
         for (key, call, left_out) in std::mem::take(&mut found.taken_out) {
             let owner = self.flow.owner(call);
-            if is_own(&owner) {
-                let uses = self.fits_taken_out(call, owner, &key, left_out, &found);
+            if is_own(&owner) || shared.contains_key(&owner) {
+                let is_shared = !is_own(&owner);
+                let uses = self.fits_taken_out(call, (owner, is_shared), &key, left_out, &found);
                 found.uses.entry(key).or_default().extend(uses);
             }
         }
-        for (function, call) in own
+        let shared = shared
+            .iter()
+            .map(|(function, call)| (*function, Some(*call)));
+        let shared = shared.map(|one| (one, true));
+        for ((function, call), is_shared) in own
             .into_iter()
             .chain(picked.collect::<Vec<_>>())
             .chain(below)
+            .map(|one| (one, false))
+            .chain(shared)
         {
             let fields = call.map_or_else(Vec::new, |call| self.fields_of(call, function));
             let mut uses = BTreeMap::new();
-            self.fits(function, &fields, found.start.name, &mut uses);
+            self.fits((function, is_shared), &fields, found.start.name, &mut uses);
             for (key, mut uses) in uses {
                 if !known.contains(&function)
                     && !self.is_always_run(function, &key, &found, MAX_FUNCTIONS)
@@ -234,6 +247,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                             || known.contains(&function)
                             || self.is_always_run(function, NO_FIELD, &found, MAX_FUNCTIONS));
                 }
+                uses.retain(|one| !is_shared || one.is_refused_without());
                 found.uses.entry(key).or_default().extend(uses);
             }
         }
@@ -309,6 +323,33 @@ impl<'s> Runner<'_, '_, '_, 's> {
         (run, with)
     }
 
+    /// Whether the code of the tool gets to `function`, which other tools run as well, whatever the
+    /// call holds.
+    fn always_comes_by(&self, function: At, found: &Found<'_>, left: usize) -> bool {
+        let start = &found.start;
+        if start.runs.iter().any(|(run, _)| *run == function) {
+            return true;
+        }
+        let Some(left) = left.checked_sub(1) else {
+            return false;
+        };
+        let roles = self.flow.roles;
+        let mut calls = roles.callers(function).iter();
+        calls.any(|call| {
+            let around = self.flow.owner(*call);
+            let picks = start.picked_in.contains(&around);
+            let names = self.flow.names(*call);
+            names
+                .listed()
+                .is_some_and(|names| names.contains(start.name))
+                && self
+                    .program()
+                    .tree(call.file)
+                    .is_some_and(|tree| comes_by(roles, tree, *call, around, picks))
+                && (picks || self.always_comes_by(around, found, left))
+        })
+    }
+
     /// Whether the code of the tool runs `function` whatever the other fields hold. One that is
     /// picked out of a table by a field is not.
     fn is_always_run(&self, function: At, key: &str, found: &Found<'_>, left: usize) -> bool {
@@ -328,6 +369,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let fits = Fits {
                 program,
                 roles: self.flow.roles,
+                is_shared: false,
                 function: around,
                 fields: BTreeSet::new(),
             };

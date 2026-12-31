@@ -169,6 +169,11 @@ pub(super) struct Checks {
 }
 
 impl FieldUse {
+    /// Whether the code always gives up here when the field is missing.
+    pub(super) fn is_refused_without(&self) -> bool {
+        self.always && matches!(&self.how, How::Insists(at) if at.missing && !at.at_times)
+    }
+
     /// What a schema says that the arguments are checked with.
     pub(super) fn checked(about: &About, checks: Checks, place: Place) -> Self {
         FieldUse {

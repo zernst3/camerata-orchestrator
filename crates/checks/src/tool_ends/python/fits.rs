@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::about::texts;
 use super::collected::all_at_once;
+use super::comes_by::comes_by;
 use super::dicts::bare;
 use super::flow::operator;
 use super::given_anew::{holds, Holds};
@@ -31,6 +32,9 @@ pub(super) const NO_FIELD: &str = "";
 pub(super) struct Fits<'a, 'p, 's> {
     pub(super) program: &'a PythonProgram<'s>,
     pub(super) roles: &'a Roles<'p, 's>,
+    /// Whether other tools run the function as well. What it does with a value may be meant for
+    /// them, unless it comes by whatever the call holds.
+    pub(super) is_shared: bool,
     /// The function that is looked at, and those of its parameters that are fields.
     pub(super) function: At,
     pub(super) fields: BTreeSet<&'s str>,
@@ -232,6 +236,9 @@ impl<'s> Fits<'_, '_, 's> {
     /// Whether the place is only reached where something holds that has nothing to do with the
     /// tool call.
     fn is_at_times(&self, tree: &Syntax<'s>, at: At) -> bool {
+        if self.is_shared && !comes_by(self.roles, tree, at, self.function, false) {
+            return true;
+        }
         let mut node = at.node;
         for _ in 0..MAX_UP {
             let up = tree.parent(node);

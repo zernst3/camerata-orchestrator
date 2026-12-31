@@ -84,6 +84,7 @@ mod run_ecma;
 mod run_python;
 mod schema_helper;
 mod set_on_call;
+mod shared_code;
 mod survived;
 mod taken_as_text;
 mod taken_in;

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::answers::answers_all;
+use super::comes_by::comes_by;
 use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
 use super::insists::insists_on_key;
@@ -526,6 +527,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let fits = Fits {
             program: self.program(),
             roles: self.flow.roles,
+            is_shared: false,
         };
         let calls = self.flow.roles.callers_of(function).iter();
         let mut calls = calls.filter(|call| self.flow.names(**call).has(start.name));
@@ -537,6 +539,33 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let module = self.program().module(call.file);
             module.is_some_and(|module| fits.always(module, *call, key, around))
                 && self.is_always_run(around, key, found, left)
+        })
+    }
+
+    /// Whether the code of the tool gets to `function`, which other tools run as well, whatever the
+    /// call holds.
+    fn always_comes_by(&self, function: At, found: &Found<'_>, left: usize) -> bool {
+        let start = &found.start;
+        if start.runs.contains(&function) {
+            return true;
+        }
+        let Some(left) = left.checked_sub(1) else {
+            return false;
+        };
+        let roles = self.flow.roles;
+        let mut calls = roles.callers_of(function).iter();
+        calls.any(|call| {
+            let around = self.flow.owner(*call);
+            let picks = start.picked_in.contains(&around);
+            let names = self.flow.names(*call);
+            names
+                .listed()
+                .is_some_and(|names| names.contains(start.name))
+                && self
+                    .program()
+                    .module(call.file)
+                    .is_some_and(|tree| comes_by(roles, tree, *call, around, picks))
+                && (picks || self.always_comes_by(around, found, left))
         })
     }
 

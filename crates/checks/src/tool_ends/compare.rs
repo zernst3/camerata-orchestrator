@@ -14,8 +14,8 @@ mod lines;
 
 use super::fits::{listed, misfits, Unless};
 use super::form::{
-    Answer, Change, Described, Dispatch, GivesUp, How, Loose, Need, NotRead, Run, RunBy, ToolEnds,
-    Unsure,
+    Answer, Change, Described, Dispatch, FieldUse, GivesUp, Loose, Need, NotRead, Run, RunBy,
+    ToolEnds, Unsure,
 };
 use super::reasons::{
     ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_GIVE_MORE, MAY_HAVE_MORE,

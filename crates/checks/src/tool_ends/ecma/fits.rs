@@ -1,6 +1,7 @@
 //! What the code does with one field at one place, for the comparison with what the description
 //! says about its value: a method it calls, a text it waits for.
 
+use super::comes_by::comes_by;
 use super::inside::{read_inside, Inner};
 use super::insists::{insists, insists_on_key, is_filled, is_mended_later, refuses};
 use super::keys::under_a_name;
@@ -24,6 +25,9 @@ const MAX_NAMES: usize = 3;
 pub(super) struct Fits<'a, 'p, 's> {
     pub(super) program: &'a Program<'s>,
     pub(super) roles: &'a Roles<'p, 's>,
+    /// Whether other tools run the function as well. What it does with a value may be meant for
+    /// them, unless it comes by whatever the call holds.
+    pub(super) is_shared: bool,
 }
 
 /// No field has this name.
@@ -320,6 +324,9 @@ impl<'s> Fits<'_, '_, 's> {
     /// Whether the place is only reached where something holds that has nothing to do with the
     /// tool call.
     fn is_at_times(&self, module: &Module<'s>, at: At, owner: At) -> bool {
+        if self.is_shared && !comes_by(self.roles, module, at, owner, false) {
+            return true;
+        }
         let tree = &module.tree;
         let mut node = at.node;
         for _ in 0..MAX_UP {

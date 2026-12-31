@@ -335,13 +335,7 @@ impl<'a> Comparison<'a> {
 /// Whether the code always gives up when the field is missing: `if not args.get("berth"): raise ..`.
 fn is_refused_without(runs: &[&Run], field: &str) -> bool {
     let mut uses = runs.iter().filter_map(|run| run.uses.get(field)).flatten();
-    uses.any(|one| {
-        let insists = match &one.how {
-            How::Insists(insists) => Some(insists),
-            _ => None,
-        };
-        one.always && insists.is_some_and(|i| i.missing && !i.at_times)
-    })
+    uses.any(FieldUse::is_refused_without)
 }
 
 /// The described field that no code reads, when it is the only one and the code reads exactly one
