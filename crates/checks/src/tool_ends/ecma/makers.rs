@@ -10,6 +10,7 @@
 //! `@langchain/core` 1.5.7 (`dist/tools/index.d.ts`) and `@mastra/core` 1.91.0
 //! (`dist/tools/tool.d.ts`, `dist/tools/types.d.ts`).
 
+use super::described::Within;
 use super::objects::{function, members, object};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::NodeId;
@@ -29,7 +30,7 @@ pub(super) struct Made<'s> {
     pub(super) schema: Schema,
     pub(super) code: Code<'s>,
     /// The code may get the arguments under this key of its first parameter.
-    pub(super) within: Option<&'static str>,
+    pub(super) within: Option<Within>,
 }
 
 pub(super) enum Schema {
@@ -77,6 +78,8 @@ enum Takes {
     Options,
     /// `registerTool(name, { inputSchema }, code)`.
     NameOptionsCode,
+    /// `registerAppTool(server, name, { inputSchema }, code)`.
+    ServerNameOptionsCode,
     /// `tool(name, description?, fields?, notes?, code)`.
     NameFieldsCode,
     /// `tool(name, description, fields, code, notes?)`, each at its own place.
@@ -102,6 +105,12 @@ const MAKERS: &[(&str, &str, Takes)] = &[
     ("@langchain/core", "tool", Takes::CodeOptions),
     ("langchain", "tool", Takes::CodeOptions),
     ("@mastra/core", "createTool", Takes::InContext),
+    // 2.2.0, `dist/src/server/index.d.ts`, read on 2026-12-31.
+    (
+        "@modelcontextprotocol/ext-apps",
+        "registerAppTool",
+        Takes::ServerNameOptionsCode,
+    ),
 ];
 
 const MCP: &str = "@modelcontextprotocol/";
@@ -130,7 +139,10 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
         Some(takes) => takes,
         None => on_a_server(program, call, callee, last)?,
     };
-    let arguments: Vec<At> = module.arguments(call.node).into_iter().map(here).collect();
+    let mut arguments: Vec<At> = module.arguments(call.node).into_iter().map(here).collect();
+    if matches!(takes, Takes::ServerNameOptionsCode) && !arguments.is_empty() {
+        arguments.remove(0);
+    }
     match takes {
         Takes::Options => of_options(program, *arguments.first()?),
         Takes::InContext => {
@@ -139,7 +151,7 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
             let id = members(program, object(program, options)?).get("id");
             Some(Made {
                 name: made.name.or(id),
-                within: Some("context"),
+                within: Some(Within::Perhaps("context")),
                 ..made
             })
         }
@@ -155,7 +167,7 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
                 within: None,
             })
         }
-        Takes::NameOptionsCode => {
+        Takes::NameOptionsCode | Takes::ServerNameOptionsCode => {
             let [name, options, code, ..] = arguments.as_slice() else {
                 return None;
             };

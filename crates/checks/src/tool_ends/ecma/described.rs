@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::another_key;
 use super::class_tool::{describes_itself, of_class};
 use super::halves::Halves;
+use super::helpers::{self, helper, Helper};
 use super::makers::{self, Code, Made, Schema};
 use super::nested::Nested;
 use super::objects::{code_of, constant, members, object, Members};
@@ -50,8 +51,15 @@ pub(super) struct Own<'s> {
     /// A library runs it and hands it the arguments first. Otherwise a call in the code says what
     /// it gets.
     pub(super) by_library: bool,
-    /// The arguments may stand under this key of what it gets.
-    pub(super) within: Option<&'static str>,
+    pub(super) within: Option<Within>,
+}
+
+/// The key of what the code gets first that the arguments stand under.
+#[derive(Clone, Copy)]
+pub(super) enum Within {
+    /// Versions of the library differ, and the code shows which one it is written for.
+    Perhaps(&'static str),
+    Always(&'static str),
 }
 
 struct Reader<'p, 's> {
@@ -531,13 +539,23 @@ impl<'s> Reader<'_, 's> {
         };
         let fields = parts
             .get(helper.schema)
-            .map_or_else(DescribedFields::not_shown, |s| fields(self.program, s));
-        let by = if parts.get(helper.code).is_some() {
-            RunBy::Itself(None)
-        } else if parts.whole {
-            RunBy::Code
-        } else {
-            RunBy::NotShown(None)
+            .map_or_else(DescribedFields::not_shown, |s| {
+                helpers::fields(self.program, s)
+            });
+        let by = match helper.code(&parts) {
+            Some((key, at, within)) => {
+                self.own.push(Own {
+                    tool: self.ends.described.len(),
+                    key,
+                    at,
+                    object: None,
+                    by_library: true,
+                    within,
+                });
+                RunBy::Itself(None)
+            }
+            None if parts.whole && helper.is_run_by_the_app() => RunBy::Code,
+            None => RunBy::NotShown(None),
         };
         self.add(code, name, fields, by)
     }
@@ -684,76 +702,6 @@ fn is_given_to_a_package(program: &Program<'_>, object: At) -> bool {
                 };
                 matches!(program.value(callee), Value::Outside(_))
             })
-}
-
-/// A function of an SDK that makes a tool from its options.
-struct Helper {
-    package: &'static str,
-    name: &'static str,
-    schema: &'static str,
-    code: &'static str,
-}
-
-const HELPERS: &[Helper] = &[
-    Helper {
-        package: "openai/helpers/standard-schema",
-        name: "standardFunction",
-        schema: "parameters",
-        code: "function",
-    },
-    Helper {
-        package: "openai/helpers/standard-schema",
-        name: "standardResponsesFunction",
-        schema: "parameters",
-        code: "function",
-    },
-    Helper {
-        package: "openai/helpers/zod",
-        name: "zodFunction",
-        schema: "parameters",
-        code: "function",
-    },
-    Helper {
-        package: "openai/helpers/zod",
-        name: "zodResponsesFunction",
-        schema: "parameters",
-        code: "function",
-    },
-    Helper {
-        package: "@anthropic-ai/sdk/helpers/beta/zod",
-        name: "betaZodTool",
-        schema: "inputSchema",
-        code: "run",
-    },
-    Helper {
-        package: "@anthropic-ai/sdk/helpers/beta/json-schema",
-        name: "betaTool",
-        schema: "inputSchema",
-        code: "run",
-    },
-];
-
-/// The helper a call uses, with its options.
-fn helper(program: &Program<'_>, call: At) -> Option<(At, &'static Helper)> {
-    let module = program.module(call.file)?;
-    let callee = module.tree.child(call.node, "function")?;
-    let Value::Outside(outside) = program.value(At {
-        file: call.file,
-        node: callee,
-    }) else {
-        return None;
-    };
-    let found = HELPERS.iter().find(|h| {
-        h.package == outside.specifier.trim_end_matches(".js") && outside.path == [h.name]
-    })?;
-    let first = module.arguments(call.node).first().copied()?;
-    Some((
-        At {
-            file: call.file,
-            node: first,
-        },
-        found,
-    ))
 }
 
 /// The name it has unless somebody gives another: `toolName || "web_fetch"`.

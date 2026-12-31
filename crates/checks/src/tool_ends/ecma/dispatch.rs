@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::another_key;
 use super::beside;
 use super::by_names;
-use super::described::{Given, Own};
+use super::described::{Given, Own, Within};
 use super::flow::Flow;
 use super::gives_up;
 use super::makers;
@@ -124,8 +124,12 @@ pub(super) fn read<'s>(
             }
             if let Some((code, (index, inside))) = code {
                 flow.hand(code, &Names::only([tool.name.clone()]));
-                let within = one.within.filter(|key| own::takes_key(program, code, key));
-                let within = within.filter(|key| !tool.fields.needed.contains_key(*key));
+                let within = one.within.and_then(|within| match within {
+                    Within::Always(key) => Some(key),
+                    Within::Perhaps(key) => Some(key)
+                        .filter(|key| own::takes_key(program, code, key))
+                        .filter(|key| !tool.fields.needed.contains_key(*key)),
+                });
                 let role = within
                     .or(inside)
                     .map_or_else(|| Role::Args(Added::default()), Role::Around);

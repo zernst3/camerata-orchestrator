@@ -183,6 +183,9 @@ const NOT_READ: &[&str] = &[
     "llamaindex",
     "crewai",
     "@mastra",
+    "@copilotkit",
+    "@tanstack/ai",
+    "@assistant-ui",
 ];
 
 /// The package behind the module `path`, when its tools are not read: `@langchain/core` for
@@ -210,11 +213,15 @@ pub(super) fn package(path: &str, from: usize) -> &str {
 /// Whether a file that uses a package no reader takes may describe or run tools with it. Such
 /// packages do much else, and what a server registers by its name is read.
 pub(super) fn may_hold_tools(library: &str, text: &str) -> bool {
-    if library.starts_with("@modelcontextprotocol") {
-        let ways = [".callTool", ".listTools", "registerAppTool"];
-        return ways.iter().any(|way| text.contains(way));
-    }
-    text.contains("tool") || text.contains("Tool")
+    let ways: &[&str] = match library {
+        l if l.starts_with("@modelcontextprotocol") => &[".callTool", ".listTools"],
+        // The other functions of these make no tool, or make one in a form that is read.
+        l if l.starts_with("@copilotkit") => &["useFrontendTools(", "useRenderTool("],
+        l if l.starts_with("@tanstack") => &["toolDefinition("],
+        l if l.starts_with("@assistant-ui") => &["makeAssistantTool(", "useAssistantTool("],
+        _ => &["tool", "Tool"],
+    };
+    ways.iter().any(|way| text.contains(way))
 }
 
 /// Whether a package is one of the SDKs that are read, by the path of a module.

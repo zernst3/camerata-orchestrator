@@ -180,10 +180,10 @@ const tools = [
         found,
         [
             "get_order(orderId) by code",
-            "refund_order(orderId) by itself",
+            "refund_order(orderId) by itself()",
             "ship_order(orderId) by code",
-            "pack_order(orderId) by itself",
-            "send_order(a?) by itself"
+            "pack_order(orderId) by itself(orderId!)",
+            "send_order(a?) by itself(b!)"
         ]
     );
 }
