@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::example_file::at;
 use super::form::{Ends, Kind, Near, Need, Read, Set, SettingName};
-use super::names::{is_in_the_middle, near};
+use super::names::{is_in_the_middle, is_plural, near};
 use super::prose::Prose;
 use crate::client_server::server::packages::Packages;
 use crate::ends_files::may_hold_code;
@@ -108,7 +108,10 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 };
                 let is_python = path.ends_with(".py");
                 let prose = prose.get_or_insert_with(|| Prose::of(text, is_python));
-                if prose.is_never_run(word.as_ptr() as usize - text.as_ptr() as usize) {
+                // A text for people may tell of anything. That a letter is wrong is still seen by it.
+                let mut close = unused.iter().filter(|name| !is_plural(word, name));
+                let is_slip = close.any(|name| near(word, name) == Some(Near::Slip));
+                if !is_slip && prose.is_never_run(word.as_ptr() as usize - text.as_ptr() as usize) {
                     looked_at.remove(word);
                     continue;
                 }

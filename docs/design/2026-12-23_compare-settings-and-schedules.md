@@ -531,6 +531,69 @@ one place in the code that asks for a longer or another name with a default of i
 only in the number of settings that the code can do without. A line for it would stand in many correct apps. So point 2 of the bar, "none
 passed over without a word", is not reached. The open points of round three stay, except the name in `env=`.
 
+### Usable, round five: names in one place only, and two fresh groups of apps
+
+No review of markers three and four was there yet. This round worked on what passes without a word, and then on 239 and 258 apps that nobody
+had looked at. Schedules did not change.
+
+**The fresh apps showed false rows.** The first group had nine certain rows with the state of marker four. Five were false names and two a wrong
+demand, so two were right. So "no false row" in the rounds before held only for apps that the author had repaired for. The causes, all repaired:
+
+- `AUTH_PORT: ${SHOP_AUTH_PORT}` gives one name the value of the other. Both are meant.
+- A name in a text for people, the name in `{"name": A, "value": b}` for a program that the code starts, and `ACCESS_TOKEN` inside
+  `JWT_ACCESS_TOKEN_LIFETIME` were taken for settings that the code asks for.
+- A database image that the check did not know. 50 more images of databases and tools are on the list.
+- Scripts whose own head tells what to set (`SHOP_USER=ada node tasks/add.js`) were said to lack it in the example.
+
+The second group came after these repairs. It had four certain rows at first look, one of them false: a file `snippet-03.py`, a piece of the README.
+That is repaired too, and no group is left that nobody has looked at. **So the fair number for a new app is one false row on 258 apps, not none.**
+
+**Repaired, names that passed without a word or stayed open**
+
+- **A name that a program gets in one line only**, and nearly the same one is known in the repo or as a setting of a common image, has its line. That
+  list of settings (`image_names.txt`) comes from what the author knows of the images' own pages and was not checked against them. It only opens lines, it
+  makes nothing certain.
+- **A name that only the asking code has**, with nearly the same one in other files, has its line. The same words in another form (`SHOP_KEY_MAIL`) are
+  certain, also in several files and also when the code sets the name itself.
+- **Two words for the same thing** (`ENDPOINT` and `URL`, `DB` and `DATABASE`), each the only one left over, are certain also where the code can do
+  without. Two keys (`KEY`, `TOKEN`) and two units (`MB`, `BYTES`) stay open.
+- **A slip in the first word** (`GILAB_URL`) is certain also when a package may read the right name. `MODAL_ID` beside `MODEL_ID` still goes to a person.
+- **A setting with a value of its own** in the code, which no file names, is counted in one line of its own.
+
+**The measure was changed.** The changed names used to turn any last word into `ADDRESS` (`API_KEY` into `API_ADDRESS`). Nobody makes that mistake. Now a word
+becomes another one for the same thing (`URL` into `ENDPOINT`, `MODEL` into `LLM`, `KEY` into `TOKEN`). The author wrote that list knowing the check. Both
+columns use the new measure and the same draws. They were counted just before the last small repair, which only brought back a wrong letter
+that a text for people shows.
+
+| A name changed in the app's own code, five groups | Changes | Marker four | Round five |
+|---|---|---|---|
+| All | 825 | 434 certain (53 of 100), 46 without a word | 500 certain (61 of 100), 18 without a word |
+| A wrong letter | 309 | 249 | 267 (86 of 100) |
+| Two words changed places | 109 | 65 | 104 (95 of 100) |
+| A word less | 138 | 46, 17 without a word | 46, 7 without a word |
+| A word more | 165 | 66, 8 without a word | 66, 2 without a word |
+| Another word | 104 | 8, 13 without a word | 17, 6 without a word |
+| Of all, the second fresh group | 185 | 93 certain, 12 without a word | 110 certain (59 of 100), 5 without a word |
+
+A name changed in a compose file, a Dockerfile or a README, second fresh group, 320 changes: 251 certain before and after (78 of 100), without a word 19 before
+and 2 after. One package with 242 MB of code was left out, because the author's script did not get through it. The check itself takes 0.3 seconds there.
+
+| Unchanged apps | Apps | Certain | "Can't tell" for each app |
+|---|---|---|---|
+| The eight groups from before | 1,744 | 50 before, 51 now, none false as far as the author can judge | 0.45 before, 0.49 now (0.26 to 0.85 by group) |
+| The two fresh groups | 497 | 13 before, 5 now | 0.58 before, 0.65 now |
+
+The own planted faults are where they were: 15 of 20 for settings and 12 of 12 for schedules, nothing on their correct twins and on 18 small correct
+apps. Time over two groups: settings 38.8 seconds (36.5 with marker four), schedules 7.0 (7.1).
+
+**Tests changed on purpose.** The number of lines on the small apps, because of the line about a value of its own. `SHOP_DB_DATABASE` beside `SHOP_DB_NAME` is
+certain also when the code can do without. A partner that something uses has a line now.
+
+**Not reached.** Point 1: one false row on 258 fresh apps. Point 2: 61 of 100 instead of 80 for names changed in the code, and 18 of 825 without a word. Most of these 18 are
+names that the code only writes for a package (`os.environ["A"] = b`), and names in folders of templates and demos. A line for the first would stand in many
+correct apps. With one more word or one less the certain ones did not move, because two real settings look the same. A rule for them gained 3 of 477
+and broke four look-alikes in the tests, so it was taken out again.
+
 ### For the owner
 
 1. Settings reach 75 to 85 of 100 on random changes, by group. What is left are mostly names where two real settings are
@@ -545,9 +608,14 @@ passed over without a word", is not reached. The open points of round three stay
    line, so A hides nothing that is known here. The review agrees with A, and says that renamed settings then won't reach 8 of 10. Round three moved part of the way: places that
    can't take the value keep nothing open, and nothing new was wrong for it. On the fairer measure A stands at 43 of 100. So
    point 2 of the bar (8 of 10) is not reached for names changed only in the code, and A can't reach it. Round four stands at 49 of 100, and
-   at 86 of 100 for a wrong letter.
+   at 86 of 100 for a wrong letter. Round five stands at 61 of 100 on the new measure, where round four has 53.
 3. The apps are published packages. Practice on full checkouts needs access to a few public repositories
    for the session.
+
+4. The line "the code has a value of its own for it, and no file names the setting, so a wrong name would show nowhere" stands in 1,265 of 2,241
+   unchanged apps, half of them with 4 names or fewer, some with hundreds. **A:** keep it as one line with a number, so that nothing passes
+   without a word. **B:** leave it out: the report is quieter in 56 of 100 apps, and a wrong name that only the code has, and that is like no other, passes
+   without a word. The line is not in the count of "can't tell" above. The author chose A.
 
 The four planted faults for settings that are not certain: one is needed in code beside a program that
 sets settings from a file of the user, and one is set in a Makefile (both "can't tell", with that

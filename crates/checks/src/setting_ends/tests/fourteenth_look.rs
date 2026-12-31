@@ -43,6 +43,9 @@ fn a_word_of_code_that_asks_for_no_setting() {
     };
     let said = ["SHOP_PROXY_URL for SHOP_PROXY_URLS"];
     assert_eq!(of("b = conf('SHOP_PROXY_URL')"), said);
+    // A wrong letter is seen by a text for people as well.
+    let text = "\"\"\"\n{\n  'SHOP_PRXY_URLS': 'a',\n}\n\"\"\"";
+    assert_eq!(of(text), ["SHOP_PRXY_URLS for SHOP_PROXY_URLS"]);
     // A text for people, and what a program gets that this one starts.
     assert!(of("\"\"\"\n{\n  'SHOP_PROXY_URL': 'a',\n}\n\"\"\"").is_empty());
     assert!(of("env.append({'name': 'SHOP_PROXY_URL', 'value': b})").is_empty());
