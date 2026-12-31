@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::onward::Asked;
 use super::rows::{After, EACH};
+use super::way_out::is_a_way_out;
 use super::{Need, Path, Read, Taken, What, When};
 use crate::client_server::syntax::module::{is_function, Binding, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
@@ -277,6 +278,10 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 self.found.reads.push(read);
             }
         }
+        let filled = std::mem::take(&mut self.filled);
+        self.found
+            .gives_up
+            .retain(|path| !filled.iter().any(|of| path.is_in(of)));
         self.found
     }
 
@@ -377,6 +382,13 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             is_ahead: false,
             place: self.code.place(at),
         };
+        let is_in_the_handler = from.calls == 0 && from.by.is_empty() && !from.is_in_rows();
+        if need == Need::Asked && is_in_the_handler && !from.path.fields.is_empty() {
+            let module = self.module(at.file);
+            if module.is_some_and(|module| is_a_way_out(module, at.node)) {
+                self.found.gives_up.insert(from.path.clone());
+            }
+        }
         let depends_on = [from.depends_on.as_slice(), around].concat();
         self.raw.push((read, depends_on));
     }

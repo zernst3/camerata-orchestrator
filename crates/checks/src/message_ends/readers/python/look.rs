@@ -131,6 +131,10 @@ impl<'w, 't> Look<'w, 't> {
             when: When::Always,
             place: self.walk.place(at, node),
         };
+        let is_asked = need == Need::Asked && from.calls == 0 && !from.path.fields.is_empty();
+        if is_asked && self.walk.is_a_way_out((at, node)) {
+            self.found.gives_up.insert(from.path.clone());
+        }
         let depends_on = [from.depends_on.as_slice(), around].concat();
         self.raw.push((read, depends_on));
     }
@@ -677,7 +681,7 @@ fn is_whole_object(from: &From<'_>) -> bool {
 }
 
 /// `log.debug(data)`: it is only written down.
-fn is_log(name: &str) -> bool {
+pub(super) fn is_log(name: &str) -> bool {
     let Some((object, method)) = name.rsplit_once('.') else {
         return false;
     };

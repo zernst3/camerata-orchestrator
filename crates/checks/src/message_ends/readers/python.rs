@@ -26,6 +26,7 @@ pub(in crate::message_ends) mod tasks;
 mod unions;
 mod upward;
 mod uses;
+mod way_out;
 mod web_sockets;
 
 use std::cell::{Cell, OnceCell, RefCell};

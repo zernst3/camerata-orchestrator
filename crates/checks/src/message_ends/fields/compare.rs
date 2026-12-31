@@ -433,6 +433,12 @@ impl Of<'_> {
         if nobody && path.fields.is_empty() && self.is_one_left_out_before(path.value) {
             return say(Wrong::NotGiven, missing);
         }
+        // It does nothing with a message that has no such field, none has it, and each gives
+        // something that nobody reads: it comes under another name.
+        let gives_another = |sender: &usize| !self.not_read_beside(path, *sender).is_empty();
+        if nobody && self.taken.gives_up.contains(path) && missing.iter().all(gives_another) {
+            return say(Wrong::NotGiven, missing);
+        }
         if is_asked {
             if !misnamed.is_empty() {
                 let senders = misnamed.iter().map(|(at, _)| *at).collect();
@@ -595,7 +601,18 @@ impl Of<'_> {
     /// A field beside it that `sender` gives and that is not read here, when it looks like this
     /// one.
     fn instead(&self, path: &Path, sender: usize) -> Option<String> {
-        let (field, outer) = path.fields.split_last()?;
+        let field = path.fields.last()?;
+        let mut others = self.not_read_beside(path, sender).into_iter();
+        others.find(|name| is_alike(name, field)).cloned()
+    }
+
+    /// The fields beside it that `sender` gives and that are not read here.
+    fn not_read_beside(&self, path: &Path, sender: usize) -> Vec<&String> {
+        self.beside(path, sender).unwrap_or_default()
+    }
+
+    fn beside(&self, path: &Path, sender: usize) -> Option<Vec<&String>> {
+        let (_, outer) = path.fields.split_last()?;
         let outer = Path {
             value: path.value,
             fields: outer.to_vec(),
@@ -615,8 +632,7 @@ impl Of<'_> {
             return None;
         };
         let names = fields.all.keys();
-        let mut alike = names.filter(|n| !is_read(n) && is_alike(n, field));
-        alike.next().cloned()
+        Some(names.filter(|name| !is_read(name)).collect())
     }
 }
 

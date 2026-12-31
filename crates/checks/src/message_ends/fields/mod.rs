@@ -17,6 +17,7 @@ pub(super) mod rows;
 mod sorted_out;
 pub(super) mod switched;
 pub(super) mod taken;
+pub(super) mod way_out;
 pub(super) mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,6 +107,8 @@ pub struct Taken {
     pub most: Option<usize>,
     /// Whether it answers with what it returns, so that it gets no function to call.
     pub answers_itself: bool,
+    /// The fields without which it ends before it does anything: `if (!order.id) return;`.
+    pub gives_up: BTreeSet<Path>,
 }
 
 /// A value by its place in the message, and the fields that lead to a part of it.

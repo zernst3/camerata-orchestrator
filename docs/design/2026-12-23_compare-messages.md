@@ -385,6 +385,17 @@ Own numbers: in the small apps of this round 24 of 25 faults that were "can't te
 
 Still open: a row that a database gives back without a description in the code (`rows[0]` of `pg`, what Prisma gives back), a schema of a class (`@Schema()`), and an object that a class keeps (`this.notes.set(id, note)`).
 
+**Round 15, second part: two reasons that hid certain faults.** Until now all planted faults of an app stood in one copy of it, and one could cover another. Now each stands in a copy of its own. Measured this way none of the 63 is passed over without a word. 43 of 51 and 6 of 12 were certain before this part.
+
+| Repaired | How |
+|---|---|
+| "It is too large to read", for a file that can't send or receive | A table (`.csv`, `.parquet`, `.geojson` and the like), a style sheet and a list of installed packages count as files without code. Settings (`.json`, `.yml`), `.svg` and every unknown kind still leave it open |
+| `if (!order.id) return;` at the start of a receiver, and no sender gives `id` | It is certain when each sender gives another field that nobody reads, because the value comes under another name and the receiver never does anything. Nothing may happen to the message before the `if`, the `if` may only leave, log or answer with an error, and something has to follow it. Without such another field it stays "can't tell", as decided before. The same in Python with `if not data.get("id")` and `if "id" not in data` |
+
+Now 44 of 51 and 7 of 12 are certain, and each of the other 12 has its line. The practice apps are as before.
+
+What the server would have to give for more: a script that is too large isn't handed to this check at all, only its path. With its text, the check could at least look whether the name stands in it. Two of the 12 are "can't tell" for this reason only. That is a change in `crates/server`, which isn't part of this check.
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.

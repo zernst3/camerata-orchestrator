@@ -201,9 +201,18 @@ fn is_data(path: &str, why: &str) -> bool {
         "html", "htm", "py", "rb", "erb", "php", "java", "kt", "scala", "swift", "go", "rs", "cs",
         "dart", "ex", "exs", "erl", "pl", "lua", "sh", "sql", "ejs", "hbs", "pug",
     ];
+    // A table, a map, a style sheet or a list of packages holds no code, however large it is.
+    // Settings (`.json`, `.yml`) may name a message, and a picture (`.svg`) may hold a script.
+    const NO_CODE: &[&str] = &[
+        "arrow", "avro", "csv", "tsv", "feather", "geojson", "orc", "parquet", "topojson", "css",
+        "less", "sass", "scss", "lock",
+    ];
+    const PACKAGES: &[&str] = &["npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml"];
     let name = path.rsplit('/').next().unwrap_or(path);
     let end = name.rsplit_once('.').map(|(_, end)| end);
     is_translation(path)
+        || PACKAGES.contains(&name)
+        || end.is_some_and(|end| NO_CODE.contains(&end))
         || why.contains("read as text") && end.is_some_and(|end| !OF_CODE.contains(&end))
 }
 
