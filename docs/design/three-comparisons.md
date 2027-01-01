@@ -554,6 +554,10 @@ Twelve apps were planted in before and after the repairs of this round, 109 faul
 
 The 37 faults written by hand (the hard forms of the reviews): 31 certain, 6 "can't tell" or a note, none passed over, as in round 9.
 
+An app of 85,000 lines takes 0.8 seconds (0.9 before round 1). The three largest, 4.6 to 5.6 million lines, take 42 to 51. The limit is 120. The stored data of 17 apps gives the same answers as before, to the letter.
+
+**The bar, point by point, on the practice apps:** 1 holds (no certain report in 61 apps). 2 holds for the 8 of 10 (85 %). Two of 244 were passed over, both named above. 3 isn't reached. 4 holds as far as it was looked at. 5 holds.
+
 **The third point of the bar (fewer than two for each app) is still not reached.** The seven new apps have more tools that hand everything to code outside the repository. The two ways out are the same as before: section 15, points 6 and 7.
 
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
