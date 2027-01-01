@@ -499,6 +499,63 @@ A further set of 37 faults written by hand, the hard forms of the reviews: 31 ce
 
 **What it does not read.** Fields two steps deep. A field that is compared with something and has no type, when the model may leave it out (`one.line === line` finds nothing then, which may be meant). A description that allows a value more than a `switch` without `default` knows. A function looked up in a table by a field (`T[args.kind](..)`) that has no entry for one of the allowed values.
 
+**What round 10 reads now.** Everything after round 9, measured on 61 real apps instead of 54. The new ones were taken because the author hadn't seen them, and they showed the most.
+
+*What was wrong before, said plainly:*
+
+- **One new app got 13 certain reports that weren't true.** Its code keeps the arguments in a variable outside the function, or runs a tool through a wrapper. All 13 are gone, and each has a test.
+- **A false report stood hidden behind an untrue "can't tell".** Repairing the one showed the other. So a "can't tell" is now checked for its reason as well, not only counted.
+- **Two forms were passed over without a word:** servers in Python that read the messages `tools/list` and `tools/call` by hand, and an app of six tools whose description stands beside its code in one object. An app that makes its schemas with small helpers hid about 260 tools.
+- **The largest app was not compared at all for a while.** It had gone over the limit of 120 seconds, and the measuring list had lost it. It takes 60 seconds now and stands in the list for good.
+
+*New ways the code can be written that are read now:*
+
+- **Where the code stands:** code handed over by a wrapper, a second function for the same tool, code under another key of the object, functions of a package that take a tool as one object, the calls LangChain gives back, a server that reads the protocol's messages by hand.
+- **How the arguments travel:** inside another object, in a variable outside, parsed in the place where they are kept, parsed or left as they are depending on their kind, through functions that call each other in a circle or in a long row.
+- **How a field is taken out:** by a small function that gets its name (`text(args, "berth")`), in both languages, also when several tools share the function that calls it. When it gives up without the field and the description lets the model leave it out, a person decides.
+- **How a description is made:** schema helpers, field names put together by a helper, a description that may have more fields than the code shows.
+- **Which tools the code goes on for:** `if (isOwnTool(name)) return runOwnTool(name, args)` is followed into the function.
+- **A tool that a list still knows and the code behind it gives up at.** Such a renamed tool got a doubtful note, and one was even counted as agreeing. It is a fault for certain now.
+- **Two servers in one repository.** What a server lists and its own code gives up at is a fault, whatever the other server runs. Before, each kept the renamed tools of the other one open.
+- **A field renamed in one of two places.** `properties` has the new name and `required` still the old one. That counted as agreeing. It is a fault for certain now, and a required field that nothing describes is "can't tell".
+
+*What no longer leaves a tool open:* a parameter that is only text and so holds no calls, fields of events, a switch for each tool (`toggles.set(name, true)`), and a script in `scripts`, `evals`, `bench` or `benchmarks` that asks a model a question of its own.
+
+*A record of a finished call* (`{ args, result }`) no longer counts as code that sets fields of the next call.
+
+*The coverage line says less that isn't true.* "Not read: tools given to a model through `zod`" stood in 12 of the 61 apps, because a schema there has a field called `tools`. Packages that only describe, keep, show or test values are no longer named, and a folder like `@/store` is no package.
+
+*What became more careful:* a field the code sets on the call itself before the tool runs is "can't tell" with that reason. A check that lets a field be missing, a field with only one allowed value, and a name that gets a new value are no certain fault.
+
+| 61 unchanged apps | Result |
+| --- | --- |
+| Tools for which both ends agree | 3,073 |
+| Certain reports | 0 |
+| For a person | 1, looked at and a real difference |
+| "Can't tell" in app 35, whose style is not read | 229 |
+| "Can't tell" in the other 60 | 489, 8.2 for each |
+| of these: in two apps whose tools go to code outside (apps 63 and 65) | 249 |
+| of these: in the other 58 | 240, 4.1 for each |
+
+To look for false reports that a "can't tell" hides, the check was built once so that it ignores each reason that leaves a tool open. Over all 61 apps one certain report came up, and there the code really sets the field itself. So the open tools hide no known false report.
+
+| Planted by the program, one at a time in 36 apps, at most 10 in each | Certain | For a person | "Can't tell" | Only a note | Passed over |
+| --- | --- | --- | --- | --- | --- |
+| A field renamed (124) | 112 | 0 | 11 | 1 | 0 |
+| A field the model may leave out now (57) | 41 | 8 | 2 | 5 | 1 |
+| A tool renamed (39) | 34 | 0 | 5 | 0 | 0 |
+| An allowed value changed (18) | 17 | 0 | 0 | 0 | 1 |
+| A field inside a field renamed (6) | 4 | 0 | 0 | 2 | 0 |
+| **Together (244)** | **208 (85 %)** | **8** | **18** | **8** | **2** |
+
+The program planted 251. Seven landed in a description text, or changed a value that no code asks for, and are left out. Four of the seven were planted again by hand in the right place, and all four are certain. Of the two passed over, one is an id that the code only looks up in a list and then says "not found", and one a value that the code never asks for by name.
+
+Twelve apps were planted in before and after the repairs of this round, 109 faults each time: 76 certain before, 83 after the first repairs. The repair for two servers and the one for half a rename came later.
+
+The 37 faults written by hand (the hard forms of the reviews): 31 certain, 6 "can't tell" or a note, none passed over, as in round 9.
+
+**The third point of the bar (fewer than two for each app) is still not reached.** The seven new apps have more tools that hand everything to code outside the repository. The two ways out are the same as before: section 15, points 6 and 7.
+
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 
 The first review planted six faults in stored data and none was reported: four were a note among many, two were passed over without a word (`usable-ai-tools-0.md`, causes 6 and 7). So the count became a comparison of cookies, `localStorage` and `sessionStorage`. The switch keeps its name and stays off.
@@ -562,6 +619,7 @@ The third note of round 3 is a renamed field that the code can do without: it lo
    Also from round 3: "Their other end is only a key with a part that the code does not show: ...".
 4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." Where a step renames every field, a tool is "can't tell" (round 6). What it could still get wrong: a package that renames fields. That was not met in the practice apps. New in round 7: "Not read: the code a server runs its tools with, in ...".
 5. **A renamed field that the code can do without** (`saved.size ?? 12`) loses what the person had stored, without any error. (A) It stays "Worth knowing", as now. (B) It becomes a question for a person when a field of the same value is written and nothing reads it. By the reviewer's count B shows a person two more of 21 faults and one correct app. I kept A, because it accuses nobody and still says it.
-6. **Tools that hand all their arguments straight to a network call** (`client.post("/run", args)`). Nothing in the code says which fields the other side reads. (A) They stay "can't tell", as now: 3.1 for each practice app, above the bar of two. (B) They count as "handed to a service" in the coverage line, with their number and the first place: 2.5 for each app. With A such a tool gets the same line whether it has a fault or not. With B it has only the count. I kept A, because it hides nothing.
-7. **One practice app (app 35) describes its tools in groups and runs them by a name put together from two parts** (`runtime[apiName](args)`). 229 of its tools are "can't tell". (A) A reader for this one style. (B) It stays as it is. I kept B: it was seen in no other of the 54 apps. It is left out of the average above and named here, so that nobody takes the average for all apps.
+6. **Tools that hand all their arguments straight to a network call** (`client.post("/run", args)`). Nothing in the code says which fields the other side reads. (A) They stay "can't tell", as now. In round 9 that made 3.1 for each practice app, above the bar of two, and in round 10 with seven larger apps 8.2 (4.1 without two apps that hand nearly all their tools to code outside). (B) They count as "handed to a service" in the coverage line, with their number and the first place: 2.5 for each app in round 9. With A such a tool gets the same line whether it has a fault or not. With B it has only the count. I kept A, because it hides nothing.
+7. **One practice app (app 35) describes its tools in groups and runs them by a name put together from two parts** (`runtime[apiName](args)`). 229 of its tools are "can't tell". (A) A reader for this one style. (B) It stays as it is. I kept B: it was seen in no other of the 61 apps. It is left out of the average above and named here, so that nobody takes the average for all apps.
 8. **New sentences for the operator, none for clients** (round 9): "`x` ... as if it were always there. Its description ... lets the model leave it out."; "The code asks for a tool `x` in .... The model gets no tool of that name in ..., but `y`."; "may be one field under two names"; "gives up when `x` is false"; "the code refuses the call without `x`"; "another name that a tool may get while the app runs"; "the code leaves out `v` in `x`, which the description does not allow"; "its text lists `x` as a parameter ...".
+9. **New sentences for the operator, none for clients** (round 10): "the code sets `x` itself in the call before the tool runs"; "the description lets the model give fields that it does not name"; "the description says that `x` must be given and does not say what it is".
