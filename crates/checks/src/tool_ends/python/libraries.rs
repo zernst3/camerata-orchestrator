@@ -9,10 +9,10 @@ use super::makers;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::At;
-use crate::extract::python_program::{PythonProgram, Star, Value};
+use crate::extract::python_program::{Argument, PythonProgram, Star, Value};
 use crate::tool_ends::form::{NotRead, ToolEnds};
 use crate::tool_ends::reasons::{tools_of, TOOLS_NOT_SHOWN};
-use crate::tool_ends::words::{is_sdk, not_read, package};
+use crate::tool_ends::words::{asks_no_model, is_sdk, not_read, package};
 
 /// Calls inside one another that are looked through for the list they work on.
 const MAX_INNER: usize = 6;
@@ -99,11 +99,22 @@ fn given(
     let (Some(tools), Some(callee)) = (tools, program.child(call, "function")) else {
         return;
     };
+    let handed = handed_over(program, callee, &arguments);
+    let callee = handed.unwrap_or(callee);
     let is_body = arguments.iter().any(|a| a.name == Some("json"));
     let library = library_of(program, callee, MAX_INNER).filter(|_| !is_body);
-    if library.as_deref() == Some("builtins") {
+    if library
+        .as_deref()
+        .is_some_and(|l| l == "builtins" || asks_no_model(l))
+    {
         return;
     }
+    // A function of the repository, which says itself where it gives them on.
+    if handed.is_some_and(|f| matches!(program.value(f), Value::Code(_))) && library.is_none() {
+        return;
+    }
+    // `cast(Any, client).chat(..)` says nothing about whose client it is.
+    let library = library.filter(|l| l != "typing");
     if let Some(library) = library.filter(|l| !is_sdk(l) && l != "agents") {
         if named.insert(library.clone()) {
             unread.push((call, tools_of(&library)));
@@ -118,6 +129,19 @@ fn given(
     if !is_shown(program, tools, MAX_INNER, ends) {
         unread.push((tools, TOOLS_NOT_SHOWN.to_string()));
     }
+}
+
+/// The function in `partial(client.create, tools=tools)` and `to_thread(client.create, tools=tools)`.
+fn handed_over(program: &PythonProgram<'_>, callee: At, arguments: &[Argument<'_>]) -> Option<At> {
+    let Value::Outside(name) = program.value(callee) else {
+        return None;
+    };
+    let node = arguments
+        .first()
+        .filter(|first| first.name.is_none())?
+        .value;
+    matches!(name.as_str(), "functools.partial" | "asyncio.to_thread")
+        .then_some(At { node, ..callee })
 }
 
 /// The package behind what is called: `client.chat.create` where `client` is `OpenAI()`.

@@ -16,7 +16,9 @@ use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{
     tools_of, CODE_NOT_SHOWN, RUNS_NOT_SHOWN, TOOLS_NOT_SHOWN, TOOL_NOT_SHOWN,
 };
-use crate::tool_ends::words::{gives_by_name, is_sdk, may_hold_tools, not_read, package};
+use crate::tool_ends::words::{
+    asks_no_model, gives_by_name, is_of_a_question, is_sdk, may_hold_tools, not_read, package,
+};
 
 /// Calls inside one another that are looked through for the list they work on.
 pub(super) const MAX_INNER: usize = 6;
@@ -110,11 +112,11 @@ fn given(
     };
     let here = |node| At { node, ..call };
     let options = module.arguments(call.node).into_iter().find_map(|node| {
-        let options = object(program, here(node))?;
-        let tools = members(program, options).get("tools")?;
-        Some(tools)
+        let options = members(program, object(program, here(node))?);
+        let mut keys = options.list.iter().map(|(key, _)| *key);
+        Some((options.get("tools")?, keys.any(is_of_a_question)))
     });
-    let Some(tools) = options else {
+    let Some((tools, is_question)) = options else {
         return;
     };
     let callee = callee_of(program, call);
@@ -122,6 +124,12 @@ fn given(
         return;
     }
     let library = callee.and_then(|c| library_of(program, c, MAX_INNER));
+    // `@/store` is a folder of the app and no package.
+    let is_folder = library.as_ref().is_some_and(|l| l.starts_with("@/"));
+    if library.as_deref().is_some_and(asks_no_model) || (is_folder && !is_question) {
+        return;
+    }
+    let library = library.filter(|_| !is_folder);
     let is_by_name = library
         .as_ref()
         .is_some_and(|l| gives_by_name(l) || l.starts_with("@mastra/"));

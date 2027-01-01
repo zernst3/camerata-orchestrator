@@ -26,6 +26,7 @@ mod compare_python;
 mod converted;
 mod copied;
 mod copied_python;
+mod coverage_lines;
 mod deeper;
 mod described_ecma;
 mod described_python;

@@ -218,6 +218,79 @@ pub(super) fn package(path: &str, from: usize) -> &str {
     &path[..end.unwrap_or(path.len())]
 }
 
+/// Packages that describe, keep, show or test values and ask no model. Their `tools` is a field like
+/// any other: `z.object({ tools: z.array(z.string()) })`.
+const ASKS_NO_MODEL: &[&str] = &[
+    // What a value must look like.
+    "zod",
+    "@hono/zod-openapi",
+    "valibot",
+    "yup",
+    "joi",
+    "typebox",
+    "@sinclair/typebox",
+    "superstruct",
+    "arktype",
+    "effect",
+    "pydantic",
+    "pydantic_settings",
+    "dataclasses",
+    "attrs",
+    "attr",
+    "marshmallow",
+    // Databases.
+    "drizzle-orm",
+    "mongoose",
+    "@prisma/client",
+    "sqlalchemy",
+    "sqlmodel",
+    "django",
+    // Pages and what they keep.
+    "react",
+    "react-dom",
+    "preact",
+    "solid-js",
+    "vue",
+    "svelte",
+    "zustand",
+    "jotai",
+    "nuqs",
+    "@stylexjs/stylex",
+    "jinja2",
+    // Answers of a server.
+    "next",
+    "express",
+    "fastify",
+    "hono",
+    "flask",
+    "fastapi",
+    "starlette",
+    // Tests and logs.
+    "vitest",
+    "jest",
+    "@jest/globals",
+    "msw",
+    "pytest",
+    "unittest",
+    "logging",
+    "structlog",
+    "loguru",
+    "types",
+];
+
+/// Whether a call of this package gives no tools to a model, whatever its arguments are called.
+pub(super) fn asks_no_model(package: &str) -> bool {
+    ASKS_NO_MODEL.contains(&package)
+}
+
+/// Whether the keys beside `tools` are those of a question to a model.
+pub(super) fn is_of_a_question(key: &str) -> bool {
+    matches!(
+        key,
+        "model" | "messages" | "instructions" | "prompt" | "system" | "systemPrompt"
+    )
+}
+
 /// Whether a file that uses a package no reader takes may describe or run tools with it. Such
 /// packages do much else, and what a server registers by its name is read.
 pub(super) fn may_hold_tools(library: &str, text: &str) -> bool {
